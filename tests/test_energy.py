@@ -55,6 +55,18 @@ def run_energy_tests():
     metrics = set(stats["Metric"])
     assert "Usable land area (A = A_total - A_exclusion)" in metrics
     assert "Performance ratio (PR)" in metrics
+
+    # 5. Regression test: energy_scenarios must separately compute usable, eligible, and candidate GWh
+    usable_m = summary["usable_mask"]
+    eligible_m = usable_m.copy()
+    eligible_m[3:5, :] = False  # 20 fewer cells in Stage 2 eligible than Stage 1 usable
+    cand_m = np.zeros((10, 10), dtype=bool)
+    cand_m[5:7, 0:5] = True     # 10 cells in Stage 3 candidates
+    scen_layers = {"ghi": ghi, "temp": temp}
+    scen_df = E.energy_scenarios(scen_layers, usable_m, cfg, cand_m, eligible=eligible_m)
+    base_row = scen_df[scen_df["scenario"] == "Base"].iloc[0]
+    assert base_row["all_usable_land_GWh"] > base_row["all_eligible_land_GWh"] > base_row["candidate_areas_GWh"] > 0
+    assert np.isclose(base_row["all_eligible_land_GWh"] / base_row["all_usable_land_GWh"], 50.0 / 70.0)
     print("all energy tests passed")
 
 

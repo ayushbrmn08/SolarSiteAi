@@ -106,6 +106,43 @@ def run_all_tests():
     assert {"ml_rank_score", "ml_rank"}.issubset(table_ml.columns)
     assert np.array_equal(table_ml["combined_rank"].to_numpy(), table["combined_rank"].to_numpy())
 
+
+    # ---- Regression 1: Raster alignment validator rejects mismatched shape / CRS / resolution / bounds
+    good_meta = {
+        "ghi": {"shape": (10, 10), "crs": "EPSG:32645", "res": (1000.0, 1000.0), "bounds": (0.0, 0.0, 10000.0, 10000.0)},
+        "temp": {"shape": (10, 10), "crs": "EPSG:32645", "res": (1000.0, 1000.0), "bounds": (0.0, 0.0, 10000.0, 10000.0)},
+    }
+    data.validate_raster_alignment(good_meta)
+    for bad_field, bad_val in [
+        ("shape", (10, 11)),
+        ("crs", "EPSG:4326"),
+        ("res", (500.0, 500.0)),
+        ("bounds", (1.0, 0.0, 10001.0, 10000.0)),
+    ]:
+        bad_meta = {k: dict(v) for k, v in good_meta.items()}
+        bad_meta["temp"][bad_field] = bad_val
+        try:
+            data.validate_raster_alignment(bad_meta)
+            raise AssertionError(f"Expected ValueError for mismatched {bad_field}")
+        except ValueError:
+            pass
+
+    # ---- Regression 2: NaN in Stage 1 is excluded via OR mask and never poisons Stage 2
+    layers_nan = {k: v.copy() for k, v in layers.items()}
+    layers_nan["ndvi"][12, 12] = np.nan
+    em_nan, _ = data.build_exclusion_mask(layers_nan, cfg)
+    assert em_nan[12, 12] == 1, "NaN cell must be excluded in Stage 1 binary exclusion mask"
+    us_nan = data.usable_area_summary(em_nan, layers_nan["inside"], cfg)["usable_mask"]
+    el_nan, _ = S.apply_suitability_cutoffs(layers_nan, us_nan, cfg)
+    sc_nan, _, _ = S.compute_suitability(layers_nan, el_nan, weights, cfg=cfg)
+    assert np.isnan(sc_nan[12, 12]) and np.all(np.isfinite(sc_nan[el_nan]))
+
+    # ---- Regression 3: Plotting uses combined_rank consistently
+    with open(os.path.join(ROOT, "src", "solarsiteai", "visualization", "plotting.py"), encoding="utf-8") as fh:
+        plot_txt = fh.read()
+    assert "ranked by combined suitability & energy score" in plot_txt
+    assert "str(r.combined_rank)" in plot_txt
+
     print(f"All sequential workflow tests passed! (usable={usable.sum()}, eligible={eligible.sum()}, candidates={len(table)})")
 
 

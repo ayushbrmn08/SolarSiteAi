@@ -1,7 +1,8 @@
 """Data layer.
 
-Loads the real raster layers (needs rasterio) and builds the OR-combined binary exclusion mask
-(1 = excluded, 0 = usable) used to establish usable land for Stage 1 energy potential calculation.
+Loads the real raster layers (needs rasterio), validates grid alignment / CRS / resolution,
+converts NoData to NaN, and builds the OR-combined binary exclusion mask (1 = excluded, 0 = usable)
+used to establish usable land for Stage 1 energy potential calculation.
 """
 import os
 import numpy as np
@@ -9,6 +10,10 @@ import numpy as np
 # Layers the pipeline needs. 'inside' is the study-area boundary mask.
 REAL_LAYERS = ["ghi", "temp", "slope", "lulc", "ndvi", "dist_road", "dist_grid",
                "flood", "protected", "income", "inside"]
+
+# Mandatory layers that must contain finite (non-NaN, non-NoData) values for a cell to be usable.
+MANDATORY_DATA_LAYERS = ["ghi", "temp", "slope", "lulc", "ndvi", "dist_road", "dist_grid",
+                         "flood", "protected", "income"]
 
 # Optional layers loaded automatically when present in cfg.data_dir.
 OPTIONAL_LAYERS = ["cloud_factor"]
@@ -22,22 +27,74 @@ LULC_CLASS_NAMES = {
 }
 
 
+def validate_raster_alignment(metadata_by_layer: dict, tol: float = 1e-6):
+    """Verify that every raster shares identical shape, CRS, pixel resolution, and spatial bounds.
+
+    metadata_by_layer: {layer_name: {"shape": (h, w), "crs": crs, "res": (rx, ry), "bounds": (l, b, r, t)}}
+    Raises ValueError if any layer is misaligned.
+    """
+    if not metadata_by_layer:
+        raise ValueError("No raster layers provided for alignment validation.")
+    names = list(metadata_by_layer)
+    ref_name = names[0]
+    ref = metadata_by_layer[ref_name]
+    for name in names[1:]:
+        cur = metadata_by_layer[name]
+        if cur["shape"] != ref["shape"]:
+            raise ValueError(f"Raster shape mismatch: '{name}' has {cur['shape']} vs '{ref_name}' {ref['shape']}.")
+        if cur["crs"] != ref["crs"]:
+            raise ValueError(f"Raster CRS mismatch: '{name}' has {cur['crs']} vs '{ref_name}' {ref['crs']}.")
+        if not np.allclose(cur["res"], ref["res"], atol=tol, rtol=0):
+            raise ValueError(f"Raster resolution mismatch: '{name}' has {cur['res']} vs '{ref_name}' {ref['res']}.")
+        if not np.allclose(cur["bounds"], ref["bounds"], atol=tol, rtol=0):
+            raise ValueError(f"Raster extent mismatch: '{name}' has {cur['bounds']} vs '{ref_name}' {ref['bounds']}.")
+
+
 def load_layers_from_geotiffs(paths: dict):
-    """paths: {layer_name: 'file.tif'}; all rasters must share one grid. Returns dict of 2-D arrays."""
+    """Load GeoTIFFs into 2-D float arrays, converting raster NoData values to np.nan and verifying alignment."""
     import rasterio  # optional dependency
     out = {}
+    meta = {}
     for k, p in paths.items():
         with rasterio.open(p) as src:
-            out[k] = src.read(1).astype(float)
+            arr = src.read(1).astype(float)
+            if src.nodata is not None:
+                if np.isnan(src.nodata):
+                    pass
+                else:
+                    arr = np.where(arr == float(src.nodata), np.nan, arr)
+            out[k] = arr
+            meta[k] = {
+                "shape": arr.shape,
+                "crs": src.crs,
+                "res": tuple(float(v) for v in src.res),
+                "bounds": tuple(float(v) for v in src.bounds),
+            }
+    validate_raster_alignment(meta)
     return out
+
+
+def valid_data_mask(layers, required_layers=None):
+    """Boolean array: True where EVERY required layer present in `layers` has a finite (non-NaN) value."""
+    keys = MANDATORY_DATA_LAYERS if required_layers is None else list(required_layers)
+    shape = layers["ghi"].shape
+    valid = np.ones(shape, dtype=bool)
+    for k in keys:
+        if k in layers:
+            valid &= np.isfinite(layers[k])
+    if "cloud_factor" in layers:
+        valid &= np.isfinite(layers["cloud_factor"]) & (layers["cloud_factor"] >= 0.0)
+    return valid
 
 
 def exclusion_criteria_masks(layers, cfg):
     """Evaluate each geographical exclusion criterion independently.
 
     Returns dict {criterion_name: boolean array} where True = location is EXCLUDED by that criterion.
+    Includes explicit missing/NaN data rejection so incomplete raster cells are never treated as usable.
     """
     criteria = {}
+    criteria["Missing / invalid raster data"] = ~valid_data_mask(layers)
     for code in cfg.excluded_lulc:
         label = LULC_CLASS_NAMES.get(code, f"class {code}").lower()
         criteria[f"Land cover: {label}"] = layers["lulc"] == code
@@ -77,7 +134,7 @@ def usable_area_summary(excl_mask, inside, cfg):
 
     Returns a dictionary with cell counts, areas in hectares, and areas in km2.
     """
-    inside_b = inside >= 0.5
+    inside_b = np.isfinite(inside) & (inside >= 0.5)
     excluded_in = inside_b & (excl_mask.astype(bool))
     usable_in = inside_b & (~excl_mask.astype(bool))
 
@@ -103,7 +160,7 @@ def usable_area_summary(excl_mask, inside, cfg):
 
 
 def load_real_layers(cfg):
-    """Load every real raster from cfg.data_dir and set cfg.shape / cfg.cell_size_m from the grid."""
+    """Load every real raster from cfg.data_dir, validate alignment, and set grid metadata in `cfg`."""
     import rasterio
     paths = {n: f"{cfg.data_dir}/{n}.tif" for n in REAL_LAYERS}
     for opt in OPTIONAL_LAYERS:

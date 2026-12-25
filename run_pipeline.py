@@ -68,11 +68,20 @@ def run_energy(cfg, layers, usable_mask, area_summary, reference):
         best = best_label.replace("Physics + ", "")
         beats = ml_rows.loc[best_label, "RMSE"] < comparison.loc["Physics x mean ratio", "RMSE"]
         print(f"Best correction model (RMSE): {best}. It {'beats' if beats else 'does NOT beat'} a constant offset "
-              f"(Physics x mean ratio), so the ML {'adds value beyond calibration' if beats else 'adds nothing beyond a single calibration factor'}.")
-        model = clone(E.get_regressors(cfg.seed)[best]).fit(X, ref_y / phys_y)
-        ratio[inside] = model.predict(np.stack([layers[n][inside] for n in E.ML_FEATURES], axis=1))
-        validation = dict(reference=reference, ref_y=ref_y, oof=oof, best=best_label)
-        print(f"Mean correction ratio over usable land: {ratio[usable_mask].mean():.3f}")
+              f"(Physics x mean ratio), so the pipeline applies "
+              f"{'the ML correction model' if beats else 'the constant-ratio calibration baseline (fallback)'}.")
+        if beats:
+            model = clone(E.get_regressors(cfg.seed)[best]).fit(X, ref_y / phys_y)
+            valid_in = inside & np.all([np.isfinite(layers[n]) for n in E.ML_FEATURES], axis=0)
+            ratio[valid_in] = model.predict(np.stack([layers[n][valid_in] for n in E.ML_FEATURES], axis=1))
+            selected_label = best_label
+        else:
+            const_ratio = float(np.mean(ref_y / phys_y))
+            ratio[inside] = const_ratio
+            selected_label = "Physics x mean ratio"
+        validation = dict(reference=reference, ref_y=ref_y, oof=oof, best=selected_label)
+        if usable_mask.any():
+            print(f"Mean correction ratio over usable land: {ratio[usable_mask].mean():.3f}")
 
     energy_all = np.where(inside, phys * ratio, np.nan)
     energy_cell = np.where(usable_mask, phys * ratio, 0.0)
@@ -90,19 +99,23 @@ def run_suitability(cfg, layers, usable_mask):
     print(f"\n[Stage 2] Independent suitability threshold cutoffs: {n_eligible:,} eligible cells "
           f"remaining out of {n_usable:,} Stage 1 usable cells ({n_usable - n_eligible:,} hard-excluded).")
 
-    scaled = S.scaled_criteria(layers, eligible)
+    if n_eligible == 0:
+        raise ValueError("No eligible cells remain after Stage 2 suitability cutoff filtering. "
+                         "Relax cutoff thresholds in config.py or inspect input rasters for missing data.")
+
+    scaled = S.scaled_criteria(layers, eligible, cfg=cfg)
     weights = S.weights_for(cfg.weighting, scaled, eligible, cfg.ahp_matrix_file)
-    score, pct, table = S.compute_suitability(layers, eligible, weights)
+    score, pct, table = S.compute_suitability(layers, eligible, weights, cfg=cfg)
     print(f"\n[Stage 2] Suitability - AHP weighted overlay on eligible cells ({cfg.weighting} weights)\n",
           table.round(3).to_string(index=False))
 
     ml1_info = None
     if cfg.enable_ml_suitability_refinement:
         score, pct, ml1_info = ml_branch.refine_suitability_ml(layers, score, eligible, cfg)
-        print(f"[Stage 2 - Optional ML1] Suitability refined strictly on eligible cells: {ml1_info}")
+        print(f"[Stage 2 - Experimental ML1] Suitability refined strictly on eligible cells: {ml1_info}")
 
     one_at_a_time, summary, freq = sensitivity.sensitivity_analysis(
-        layers, eligible, weights, cfg.candidate_top_fraction, seed=cfg.seed
+        layers, eligible, weights, cfg.candidate_top_fraction, seed=cfg.seed, cfg=cfg
     )
     print(f"Sensitivity of the best {cfg.candidate_top_fraction:.0%} of eligible land to the weights "
           f"(Jaccard overlap, 1 = identical): mean {summary['mean_jaccard']:.2f}, "
@@ -127,6 +140,8 @@ def main(tables=False, ml_suitability=False, ml_ranking=False):
     # ---- STAGE 1: Exclusion Mask (OR) -> Usable Area -> Energy Potential
     layers, excl_mask, area_summary, _ = load_inputs(cfg)
     usable_mask = area_summary["usable_mask"]
+    if not usable_mask.any():
+        raise ValueError("No usable cells remain after Stage 1 geographical exclusions and missing-data checks.")
     print(f"[Stage 1] Total study area: {area_summary['total_area_km2']:,.1f} km2 | "
           f"Excluded: {area_summary['exclusion_area_km2']:,.1f} km2 | "
           f"Usable (A = A_total - A_exclusion): {area_summary['usable_area_km2']:,.1f} km2")
@@ -157,7 +172,7 @@ def main(tables=False, ml_suitability=False, ml_ranking=False):
     cutoff_breakdown = accounting.suitability_cutoff_breakdown(layers, usable_mask, eligible, cfg)
     waterfall = accounting.eligibility_waterfall(layers, cfg)
     changes = E.energy_parameter_changes(layers, usable_mask, cfg)
-    scenarios = E.energy_scenarios(layers, usable_mask, cfg, cand > 0, ratio)
+    scenarios = E.energy_scenarios(layers, usable_mask, cfg, cand > 0, ratio, eligible=eligible)
     print("\nStage 2 suitability cutoff breakdown\n", cutoff_breakdown.round(1).to_string(index=False))
     print("\nEligible land reconciliation\n", waterfall.round(0).to_string(index=False))
     print("\nEnergy scenarios (documented parameter ranges)\n", scenarios.round(1).to_string(index=False))

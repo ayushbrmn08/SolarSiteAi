@@ -1,4 +1,8 @@
-"""Optional ML branch for SolarSiteAI (ML1 suitability refinement & ML2 candidate ranking).
+"""Experimental optional ML branch for SolarSiteAI (ML1 suitability refinement & ML2 candidate ranking).
+
+Note: Without external real-world labelled siting data, ML1 learns from AHP scores and ML2 learns from
+combined suitability-energy scores. They are therefore experimental ML-assisted refinements rather than
+independently validated replacements for AHP.
 
 Design principles:
     - ML strictly complements the exclusion + AHP methodology.
@@ -31,7 +35,8 @@ def refine_suitability_ml(layers, ahp_score, eligible, cfg, reference_df=None):
         return refined, S.percentile_score(refined, eligible_b), {"mode": "empty", "n_eligible": 0}
 
     alpha = float(np.clip(getattr(cfg, "ml_suitability_blend", 0.25), 0.0, 1.0))
-    X_all = np.stack([layers[f][eligible_b] for f in SUITABILITY_ML_FEATURES], axis=1)
+    eff_ghi = S.effective_radiation(layers, cfg)
+    X_all = np.stack([(eff_ghi if f == "ghi" else layers[f])[eligible_b] for f in SUITABILITY_ML_FEATURES], axis=1)
     y_ahp = ahp_score[eligible_b].astype(float)
 
     if n_elig < 10 or alpha == 0.0:
@@ -52,7 +57,7 @@ def refine_suitability_ml(layers, ahp_score, eligible, cfg, reference_df=None):
         keep = eligible_b[rr, cc]
         rr, cc = rr[keep], cc[keep]
         if len(rr) >= 10:
-            X_ref = np.stack([layers[f][rr, cc] for f in SUITABILITY_ML_FEATURES], axis=1)
+            X_ref = np.stack([(eff_ghi if f == "ghi" else layers[f])[rr, cc] for f in SUITABILITY_ML_FEATURES], axis=1)
             residual = reference_df.loc[keep, "target_score"].to_numpy(float) - ahp_score[rr, cc]
             rf.fit(X_ref, residual)
             pred_res = rf.predict(X_all)

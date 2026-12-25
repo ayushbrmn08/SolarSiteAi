@@ -63,6 +63,33 @@ def run_suitability_tests():
     assert len(oat) == len(weights) * 4
     assert 0.0 <= summary["min_jaccard"] <= summary["mean_jaccard"] <= 1.0
     assert len(freq) == int(eligible.sum())
+
+    # Regression 1: Stage 2 cutoff must use cloud-corrected radiation H = ghi * cloud_factor
+    layers_cloud = {k: v.copy() for k, v in layers.items()}
+    layers_cloud["cloud_factor"] = np.ones(cfg.shape)
+    layers_cloud["ghi"][3, 3] = 1895.6
+    layers_cloud["cloud_factor"][3, 3] = 0.10  # effective H = 189.56 < 1000.0 -> MUST fail cutoff
+    elig_c, _ = S.apply_suitability_cutoffs(layers_cloud, usable, cfg)
+    assert not elig_c[3, 3], "Cell with cloud-corrected radiation < 1000 must fail Stage 2 cutoff"
+
+    # Regression 2: A single NaN in NDVI must be hard-excluded and MUST NOT corrupt other eligible scores
+    layers_nan = {k: v.copy() for k, v in layers.items()}
+    layers_nan["ndvi"][4, 4] = np.nan
+    elig_n, _ = S.apply_suitability_cutoffs(layers_nan, usable, cfg)
+    assert not elig_n[4, 4], "Cell with NaN NDVI must be rejected by cutoffs"
+    score_n, pct_n, _ = S.compute_suitability(layers_nan, elig_n, weights, cfg=cfg)
+    assert np.isnan(score_n[4, 4])
+    assert np.all(np.isfinite(score_n[elig_n])), "NaN in one cell must not poison remaining eligible suitability scores"
+
+    # Regression 3: Economic activity (`income`) is preference-only by default (min_income=None),
+    # and enforces a hard cutoff when `min_income` is configured
+    layers_inc = {k: v.copy() for k, v in layers.items()}
+    layers_inc["income"][7, 7] = 0.0
+    elig_pref, _ = S.apply_suitability_cutoffs(layers_inc, usable, cfg)
+    assert elig_pref[7, 7], "income=0 should remain eligible when min_income is None (preference-only)"
+    cfg_inc = Config(shape=cfg.shape, cell_size_m=cfg.cell_size_m, min_income=0.10)
+    elig_cut, _ = S.apply_suitability_cutoffs(layers_inc, usable, cfg_inc)
+    assert not elig_cut[7, 7], "income=0 must be hard-excluded when min_income=0.10 is set"
     print("all suitability tests passed")
 
 

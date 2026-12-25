@@ -2,7 +2,7 @@
 
 Stage 1 of the sequential SolarSiteAI workflow:
     1. Usable area:  A = A_total - A_exclusion  (from the OR-combined exclusion mask).
-    2. Radiation:    H = H_PVGIS x F_cloud      (annual solar radiation with cloud-cover correction).
+    2. Radiation:    H = H_input x F_cloud      (annual solar radiation with cloud-cover correction).
     3. Physics:      E = A x H x eta x PR       (preserving existing panel efficiency, thermal derating, and PR = 0.86).
 
 The optional ML model does NOT replace the physics. It learns a correction ratio  reference / physics  from a PV
@@ -24,7 +24,7 @@ ML_FEATURES = ["ghi", "temp", "ndvi", "slope"]   # satellite / terrain inputs of
 
 
 def corrected_annual_radiation(ghi, cfg, cloud_factor=None):
-    """Cloud-corrected annual solar radiation: H = H_PVGIS x F_cloud.
+    """Cloud-corrected annual solar radiation: H = H_input x F_cloud.
 
     Uses a spatial `cloud_factor` array if provided (e.g. layers['cloud_factor']),
     otherwise applies the scalar `cfg.cloud_cover_factor` (default 1.0 when input
@@ -125,9 +125,18 @@ def energy_parameter_changes(layers, usable, cfg):
     return pd.DataFrame(rows)
 
 
-def energy_scenarios(layers, usable, cfg, candidate_mask, correction_ratio=1.0):
-    """Low / base / high energy using only the ranges documented in ASSUMPTIONS.md."""
+def energy_scenarios(layers, usable, cfg, candidate_mask, correction_ratio=1.0, eligible=None):
+    """Low / base / high energy using only the ranges documented in ASSUMPTIONS.md.
+
+    Separately reports:
+        - stage1_usable_land_GWh   (all_usable_land_GWh):   Stage 1 usable land (A = A_total - A_exclusion)
+        - stage2_eligible_land_GWh (all_eligible_land_GWh): Stage 2 eligible land (after independent suitability cutoffs)
+        - stage3_candidate_GWh     (candidate_areas_GWh):   Stage 3 candidate solar farm sites
+    """
     from dataclasses import replace
+    usable_b = np.asarray(usable, dtype=bool)
+    eligible_b = usable_b if eligible is None else np.asarray(eligible, dtype=bool)
+    cand_b = np.asarray(candidate_mask, dtype=bool)
     cloud = layers.get("cloud_factor")
     scenarios = {"Low": replace(cfg, land_use_ha_per_mwp=5 * 0.4047, temp_coeff=-0.005, noct_c=50.0),
                  "Base": cfg,
@@ -135,11 +144,19 @@ def energy_scenarios(layers, usable, cfg, candidate_mask, correction_ratio=1.0):
     rows = []
     for name, c in scenarios.items():
         e = annual_energy_kwh(layers["ghi"], layers["temp"], c, cloud_factor=cloud) * correction_ratio
-        rows.append({"scenario": name, "land_use_ha_per_mwp": c.land_use_ha_per_mwp, "temp_coeff": c.temp_coeff, "noct_c": c.noct_c,
-                     "installed_capacity_GWp_candidates": float(candidate_mask.sum() * installed_capacity_kwp(c) / 1e6),
-                     "all_usable_land_GWh": float(e[usable].sum() / 1e6),
-                     "all_eligible_land_GWh": float(e[usable].sum() / 1e6),
-                     "candidate_areas_GWh": float(e[candidate_mask].sum() / 1e6)})
+        usable_gwh = float(np.nansum(e[usable_b]) / 1e6) if usable_b.any() else 0.0
+        eligible_gwh = float(np.nansum(e[eligible_b]) / 1e6) if eligible_b.any() else 0.0
+        cand_gwh = float(np.nansum(e[cand_b]) / 1e6) if cand_b.any() else 0.0
+        rows.append({
+            "scenario": name,
+            "land_use_ha_per_mwp": c.land_use_ha_per_mwp,
+            "temp_coeff": c.temp_coeff,
+            "noct_c": c.noct_c,
+            "installed_capacity_GWp_candidates": float(cand_b.sum() * installed_capacity_kwp(c) / 1e6),
+            "all_usable_land_GWh": usable_gwh,
+            "all_eligible_land_GWh": eligible_gwh,
+            "candidate_areas_GWh": cand_gwh,
+        })
     return pd.DataFrame(rows)
 
 

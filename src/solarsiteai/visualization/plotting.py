@@ -185,20 +185,22 @@ def save_decision_map(path, ctx, cand, table, top=10):
     for rank, row in table.head(top).iterrows():
         x = ext[0] + (row.centroid_col + 0.5) * cfg.cell_size_m
         y = ext[3] - (row.centroid_row + 0.5) * cfg.cell_size_m
-        ax.text(x, y, str(rank + 1), ha="center", va="center", fontsize=8, fontweight="bold", color="white",
+        rnum = int(row.combined_rank) if hasattr(row, "combined_rank") else (rank + 1)
+        ax.text(x, y, str(rnum), ha="center", va="center", fontsize=8, fontweight="bold", color="white",
                 bbox=dict(boxstyle="circle,pad=0.2", fc="#1F3864", ec="white", lw=1.2), zorder=5)
     ax.legend(handles=[Patch(color="#e8590c", label="Candidate areas (best 10% of eligible land)"),
                        Patch(color=ELIGIBLE, label="Other eligible land"), Patch(color=GREY, label="Excluded land"),
                        Patch(color="#1c4fd8", alpha=0.6, label="Power grid (cells with a line / substation)"),
                        Patch(color=ROAD_COLOR, alpha=0.6, label="Main roads")] + _district_handle(ctx), loc="lower left", fontsize=8, frameon=True)
-    ax.set_title("Solar decision map: where to build and how much it could produce", fontsize=13, fontweight="bold")
+    ax.set_title("Solar decision map: top candidate areas (combined suitability & energy rank)", fontsize=12.5, fontweight="bold")
 
     tx = fig.add_axes([0.64, 0.06, 0.35, 0.88]); tx.axis("off")
-    tx.set_title(f"Top {top} candidate areas by annual energy", fontsize=11, fontweight="bold")
-    rows = [[str(i + 1), f"{r.area_ha:,.0f}", f"{r.annual_energy_GWh:,.0f}", f"{r.mean_dist_grid_km:.1f}",
-             f"{r.mean_dist_road_km:.1f}", f"{la:.2f}, {lo:.2f}"] for (i, r), la, lo in zip(table.head(top).iterrows(), lat, lon)]
-    tb = tx.table(cellText=rows, colLabels=["#", "Area (ha)", "GWh/yr", "Grid km", "Road km", "Lat, Lon"], loc="upper center",
-                  cellLoc="center", colWidths=[0.06, 0.16, 0.15, 0.14, 0.14, 0.31])
+    tx.set_title(f"Top {top} candidate areas (combined rank)", fontsize=11, fontweight="bold")
+    rows = [[str(int(r.combined_rank) if hasattr(r, "combined_rank") else (i + 1)), f"{r.area_ha:,.0f}",
+             f"{r.annual_energy_GWh:,.0f}", f"{r.mean_suitability_score:.2f}", f"{r.mean_dist_grid_km:.1f}",
+             f"{la:.2f}, {lo:.2f}"] for (i, r), la, lo in zip(table.head(top).iterrows(), lat, lon)]
+    tb = tx.table(cellText=rows, colLabels=["Rank", "Area (ha)", "GWh/yr", "Score", "Grid km", "Lat, Lon"], loc="upper center",
+                  cellLoc="center", colWidths=[0.09, 0.16, 0.15, 0.12, 0.14, 0.30])
     tb.auto_set_font_size(False); tb.set_fontsize(9); tb.scale(1, 1.6)
     for (r, c), cell in tb.get_celld().items():
         if r == 0:
@@ -242,13 +244,14 @@ def _draw_candidates(ax, ctx, cand, topt, label_frac):
 
 def _number_labels(ax, topt, pts, min_dist):
     for (x, y), (lx, ly), r in zip(pts, _place_labels(pts, min_dist), topt.itertuples()):
-        ax.annotate(str(r.energy_rank), xy=(x, y), xytext=(lx, ly), ha="center", va="center", fontsize=9, fontweight="bold", color="white",
+        lbl = str(r.combined_rank) if hasattr(r, "combined_rank") else str(r.energy_rank)
+        ax.annotate(lbl, xy=(x, y), xytext=(lx, ly), ha="center", va="center", fontsize=9, fontweight="bold", color="white",
                     bbox=dict(boxstyle="circle,pad=0.25", fc="#1F3864", ec="white"),
                     arrowprops=dict(arrowstyle="-", color="#1F3864", lw=1), zorder=6)
 
 
 def save_ranked_map(path, ctx, cand, table, top=10):
-    """Top candidate areas: state map with numbered outlines, a zoom on the densest cluster, and a table."""
+    """Top candidate areas: state map with numbered outlines (combined rank), cluster zoom, and table."""
     cfg = ctx.cfg
     ext, cell = ctx.extent, cfg.cell_size_m
     topt = table.head(top)
@@ -256,7 +259,7 @@ def save_ranked_map(path, ctx, cand, table, top=10):
     ax = fig.add_axes([0.03, 0.06, 0.48, 0.86])
     pts = _draw_candidates(ax, ctx, cand, topt, 0.05)
     _number_labels(ax, topt, pts, 0.045 * (ext[1] - ext[0]))
-    ax.set_title(f"Top {top} candidate areas, ranked by estimated annual PV energy", fontsize=12, fontweight="bold")
+    ax.set_title(f"Top {top} candidate areas, ranked by combined suitability & energy score", fontsize=12, fontweight="bold")
 
     # densest cluster of top areas -> zoom panel
     radius = 0.14 * (ext[1] - ext[0])
@@ -282,17 +285,19 @@ def save_ranked_map(path, ctx, cand, table, top=10):
               loc="lower left", fontsize=8, frameon=True)
 
     tx = fig.add_axes([0.53, 0.58, 0.46, 0.36]); tx.axis("off")
-    rows = [[str(r.energy_rank), f"{r.area_ha:,.0f}", f"{r.capacity_mwp:,.0f}", f"{r.annual_energy_GWh:,.0f}",
-             f"{r.mean_suitability_score:.2f}", str(r.suitability_rank), f"{r.mean_dist_grid_km:.1f}", f"{r.mean_dist_road_km:.1f}"]
+    rows = [[str(r.combined_rank if hasattr(r, "combined_rank") else r.energy_rank),
+             f"{r.area_ha:,.0f}", f"{r.capacity_mwp:,.0f}", f"{r.annual_energy_GWh:,.0f}",
+             str(r.energy_rank), f"{r.mean_suitability_score:.2f}", str(r.suitability_rank),
+             f"{r.mean_dist_grid_km:.1f}", f"{r.mean_dist_road_km:.1f}"]
             for r in topt.itertuples()]
-    heads = ["Rank", "Area\nha", "MWp", "GWh\n/yr", "Score", "Suit.\nrank", "Grid\nkm", "Road\nkm"]
+    heads = ["Rank", "Area\nha", "MWp", "GWh\n/yr", "Energy\nrank", "Score", "Suit.\nrank", "Grid\nkm", "Road\nkm"]
     tb = tx.table(cellText=rows, colLabels=heads, loc="upper center", cellLoc="center")
-    tb.auto_set_font_size(False); tb.set_fontsize(8.5); tb.scale(1, 1.55)
+    tb.auto_set_font_size(False); tb.set_fontsize(8.0); tb.scale(1, 1.55)
     for (r, c), cell_ in tb.get_celld().items():
         if r == 0:
             cell_.set_facecolor("#1F3864"); cell_.set_text_props(color="white", fontweight="bold")
-    fig.text(0.53, 0.56, "Ranked by estimated annual PV energy, which is driven by an area's size. 'Suit. rank' ranks the same areas by mean "
-             "suitability score, so the two rankings differ.", fontsize=7.5, va="top")
+    fig.text(0.53, 0.56, "Ranked by combined suitability & annual energy score (matching candidate_areas.csv). "
+             "'Energy rank' and 'Suit. rank' show the individual rankings for comparison.", fontsize=7.5, va="top")
     fig.savefig(path, dpi=170); plt.close(fig)
 
 

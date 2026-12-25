@@ -12,13 +12,13 @@ import pandas as pd
 from solarsiteai.core.suitability import scaled_criteria
 
 
-def sensitivity_analysis(layers, eligible, weights, top_fraction, n_random=200, seed=42):
+def sensitivity_analysis(layers, eligible, weights, top_fraction, n_random=200, seed=42, cfg=None):
     """How stable is the 'best land' set when the weights change? Weights are renormalised to sum to 1 after every change.
 
     Returns (one_at_a_time_df, summary_dict, selection_frequency_array).
     """
     eligible_b = np.asarray(eligible, dtype=bool)
-    scaled = scaled_criteria(layers, eligible_b)
+    scaled = scaled_criteria(layers, eligible_b, cfg=cfg)
     names = list(weights)
     stack = np.stack([scaled[n][eligible_b] for n in names], axis=1)
     base_w = np.array([weights[n] for n in names], dtype=float)
