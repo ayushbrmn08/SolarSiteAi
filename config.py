@@ -22,7 +22,7 @@ class Config:
     show_districts: bool = True        # draw district boundaries and names (needs real_data/districts.geojson)
 
     # ---- Stage 1: Hard geographical / physical exclusion criteria (combined via OR)
-    max_slope_deg: float = 5.0         # project cutoff; within a range discussed by Kereush & Perovych (2017)
+    max_slope_deg: float = 10.0         # project cutoff; within a range discussed by Kereush & Perovych (2017)
     max_flood_risk: float = 0.5        # project cutoff on supplied flood-risk value; original hazard definition unverified
     excluded_lulc: tuple = (0, 1, 3, 4)  # 0 water, 1 forest, 3 cropland, 4 built-up (only barren / grass / shrub remains)
     exclude_protected: bool = True     # exclude supplied protected-area mask
@@ -49,8 +49,8 @@ class Config:
     # is hard-excluded from suitability scoring (prevents data drowning).
     # Set any individual cutoff to None to treat that criterion as preference-only.
     max_dist_road_km: Optional[float] = 25.0     # maximum permissible distance from main roads (km)
-    max_dist_grid_km: Optional[float] = 30.0     # maximum permissible distance from power grid (km)
-    max_ndvi: Optional[float] = 0.60             # maximum vegetation index (NDVI)
+    max_dist_grid_km: Optional[float] = 40.0     # maximum permissible distance from power grid (km)
+    max_ndvi: Optional[float] = 0.65             # maximum vegetation index (NDVI)
     min_ghi_kwh_m2: Optional[float] = 1000.0     # minimum effective (cloud-corrected) annual radiation (kWh/m2/year)
     max_temp_c: Optional[float] = 45.0           # maximum mean air temperature (deg C)
     min_income: Optional[float] = None           # preference-only by default (None); set in [0, 1] to enforce a hard economic-activity floor

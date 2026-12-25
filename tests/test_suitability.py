@@ -34,7 +34,7 @@ def run_suitability_tests():
     usable = np.ones(cfg.shape, dtype=bool)
     usable[0, :] = False  # Stage 1 excluded row
 
-    # Anti-data-drowning test: best possible GHI/grid/road/slope/income, but NDVI > 0.60
+    # Anti-data-drowning test: best possible GHI/grid/road/slope/income, but NDVI exceeds the configured cutoff
     layers["ghi"][5, 5] = 2600.0
     layers["dist_road"][5, 5] = 0.0
     layers["dist_grid"][5, 5] = 0.0
@@ -45,7 +45,18 @@ def run_suitability_tests():
     # Grid distance cutoff test
     layers["dist_grid"][6, 6] = 45.0
 
+    # The relaxed defaults admit cells between the old and new thresholds,
+    # but do not allow independent violations to be compensated by other scores.
+    layers["slope"][8, 8] = 10.0
+    layers["dist_grid"][8, 8] = 40.0
+    layers["ndvi"][8, 8] = 0.65
+    layers["slope"][8, 9] = 10.01
+    layers["dist_grid"][9, 8] = 40.01
+    layers["ndvi"][9, 9] = 0.651
+
     eligible, cutoffs = S.apply_suitability_cutoffs(layers, usable, cfg)
+    assert eligible[8, 8], "Threshold equality must pass"
+    assert not eligible[8, 9] and not eligible[9, 8] and not eligible[9, 9]
     assert np.all(eligible <= usable)
     assert not eligible[5, 5], "High-NDVI cell must be hard-excluded before AHP"
     assert not eligible[6, 6], "Far-from-grid cell must be hard-excluded before AHP"

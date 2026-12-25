@@ -90,7 +90,8 @@ def eligibility_waterfall(layers, cfg):
     steps = [
         ("Earlier rules: slope up to 10 degrees, cropland allowed", replace(cfg, max_slope_deg=10.0, excluded_lulc=(0, 1, 4))),
         ("+ cropland excluded", replace(cfg, max_slope_deg=10.0)),
-        (f"+ slope limit lowered to {cfg.max_slope_deg:g} degrees (current rules)", cfg),
+        ("Previous conservative slope limit (5 degrees)", replace(cfg, max_slope_deg=5.0)),
+        (f"Configured slope limit ({cfg.max_slope_deg:g} degrees)", cfg),
     ]
     rows, prev = [], None
     for label, c in steps:
