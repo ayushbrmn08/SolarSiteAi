@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from scipy.ndimage import label
 
-from solarsiteai.core import energy as E
+from solarsiteai.core import cloud, energy as E
 
 
 def _minmax(series):
@@ -29,6 +29,8 @@ def extract_candidates(score, pct, eligible, energy_cell, cfg, layers, stability
     mask = eligible_b & (pct_safe >= 1.0 - cfg.candidate_top_fraction)
     lab, n = label(mask)
     kwp_per_cell = E.installed_capacity_kwp(cfg)
+    H = cloud.effective_radiation(layers, cfg)
+    frequency = cloud.cloud_frequency(layers)
     rows, keep = [], np.zeros_like(lab)
     for i in range(1, n + 1):
         cells = lab == i
@@ -46,11 +48,15 @@ def extract_candidates(score, pct, eligible, energy_cell, cfg, layers, stability
             mean_suitability_percentile=float(np.nanmean(pct[cells])),
             mean_dist_grid_km=float(layers["dist_grid"][cells].mean()),
             mean_dist_road_km=float(layers["dist_road"][cells].mean()),
-            mean_ghi_kwh_m2=float(layers["ghi"][cells].mean()),
+            mean_ghi_kwh_m2=float(H[cells].mean()),
             mean_economic_activity=float(layers["income"][cells].mean()),
             centroid_row=float(rr.mean()),
             centroid_col=float(cc.mean()),
         )
+        if frequency is not None:
+            v = frequency[cells & np.isfinite(frequency)]
+            row["mean_cloud_frequency_pct"] = float(v.mean()*100) if v.size else np.nan
+            row["cloud_frequency_coverage_pct"] = float(100*v.size/k)
         if stability is not None:
             row["weight_stability"] = float(stability[cells].mean())
         rows.append(row)
@@ -62,6 +68,8 @@ def extract_candidates(score, pct, eligible, energy_cell, cfg, layers, stability
         "mean_dist_grid_km", "mean_dist_road_km", "mean_ghi_kwh_m2",
         "mean_economic_activity", "centroid_row", "centroid_col",
     ]
+    if frequency is not None:
+        base_cols += ["mean_cloud_frequency_pct", "cloud_frequency_coverage_pct"]
     if stability is not None:
         base_cols.append("weight_stability")
 

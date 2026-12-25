@@ -67,9 +67,11 @@ def run_suitability_tests():
     # Regression 1: Stage 2 cutoff must use cloud-corrected radiation H = ghi * cloud_factor
     layers_cloud = {k: v.copy() for k, v in layers.items()}
     layers_cloud["cloud_factor"] = np.ones(cfg.shape)
-    layers_cloud["ghi"][3, 3] = 1895.6
+    layers_cloud["ghi_clear_sky"] = layers_cloud["ghi"].copy()
+    layers_cloud["ghi_clear_sky"][3, 3] = 1895.6
     layers_cloud["cloud_factor"][3, 3] = 0.10  # effective H = 189.56 < 1000.0 -> MUST fail cutoff
-    elig_c, _ = S.apply_suitability_cutoffs(layers_cloud, usable, cfg)
+    cfg_clear = Config(shape=cfg.shape, radiation_mode="clear_sky")
+    elig_c, _ = S.apply_suitability_cutoffs(layers_cloud, usable, cfg_clear)
     assert not elig_c[3, 3], "Cell with cloud-corrected radiation < 1000 must fail Stage 2 cutoff"
 
     # Regression 2: A single NaN in NDVI must be hard-excluded and MUST NOT corrupt other eligible scores

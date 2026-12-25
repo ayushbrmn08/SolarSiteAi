@@ -113,6 +113,31 @@ def _continuous_map(path, ctx, values, cmap, label, title, vmin=None, vmax=None)
 SCORE_LABEL = "Suitability percentile (0-1, relative to eligible land, 1 = best)"
 
 
+def save_cloud_frequency_map(path, ctx, frequency):
+    """Historical cloudy-observation frequency, independently of exclusions."""
+    vals = frequency[ctx.inside & np.isfinite(frequency)]
+    vmin, vmax = (float(vals.min()*100), float(vals.max()*100)) if vals.size else (0, 100)
+    if vmax <= vmin:
+        vmin, vmax = 0, 100
+    _continuous_map(path, ctx, frequency*100, "Blues", "Cloud frequency (%)",
+                    "Historical annual cloud frequency (EarthEnv MODIS, 2000–2014)", vmin, vmax)
+
+
+def save_effective_radiation_map(path, ctx, H):
+    _continuous_map(path, ctx, H, "YlOrRd", "Annual effective radiation (kWh/m²/year)",
+                    "Annual effective solar radiation (selected radiation mode)")
+
+
+def save_cloud_transmission_map(path, ctx, factor):
+    _continuous_map(path, ctx, factor, "viridis", "Cloud transmission factor (0–1)",
+                    "Cloud transmission factor (explicit clear-sky correction)", 0, 1)
+
+
+def save_cloud_loss_map(path, ctx, loss):
+    _continuous_map(path, ctx, loss, "YlOrBr", "Radiation difference (kWh/m²/year)",
+                    "Estimated radiation reduction from clouds (explicit mode)", 0, None)
+
+
 def save_suitability_map(path, ctx, pct_eligible):
     """Final AHP suitability map strictly over eligible cells (excluded locations shown in neutral grey)."""
     fig, ax = plt.subplots(figsize=(10, 8))
@@ -155,7 +180,8 @@ def save_criteria_maps(path, ctx, weights):
     fig, axes = plt.subplots(2, 4, figsize=(18, 8.5))
     for ax, name in zip(axes.ravel(), order):
         _base(ax, ctx, show_eligible=False, labels=False)
-        v = np.where(ctx.inside, ctx.layers[name], np.nan)
+        raw = S.effective_radiation(ctx.layers, ctx.cfg) if name == "ghi" else ctx.layers[name]
+        v = np.where(ctx.inside, raw, np.nan)
         cmap = "viridis_r" if S.CRITERIA[name] < 0 else "viridis"
         im = ax.imshow(v, cmap=cmap, extent=ctx.extent, interpolation="nearest")
         better = "lower is better" if S.CRITERIA[name] < 0 else "higher is better"

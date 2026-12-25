@@ -27,11 +27,11 @@ class Config:
     excluded_lulc: tuple = (0, 1, 3, 4)  # 0 water, 1 forest, 3 cropland, 4 built-up (only barren / grass / shrub remains)
     exclude_protected: bool = True     # exclude WDPA protected areas
 
-    # ---- Stage 1: Energy potential: E = A x H x eta x PR, where H = H_input x F_cloud
-    # Primary radiation input is ERA5-Land all-sky surface downward solar radiation (ghi.tif), which already
-    # includes atmospheric cloud attenuation. cloud_cover_factor therefore defaults to 1.0 to avoid double-counting
-    # cloud losses; set < 1.0 or supply real_data/cloud_factor.tif only when using clear-sky radiation inputs.
-    cloud_cover_factor: float = 1.0    # F_cloud scalar multiplier (overridden automatically if cloud_factor.tif exists)
+    # ---- Stage 1: Radiation modes. Existing ghi.tif is all-sky and already includes cloud attenuation.
+    radiation_mode: str = "all_sky"   # "all_sky" (default) or "clear_sky" (explicit opt-in)
+    # Clear-sky mode uses ghi_clear_sky.tif x cloud_factor.tif (or a justified explicit scalar).
+    # Historical cloud_frequency.tif is diagnostic only and is never applied as a transmission factor.
+    cloud_cover_factor: float = 1.0   # optional scalar for clear_sky mode only; do not combine with a factor raster
     land_use_ha_per_mwp: float = 1.8   # 4.5 acres per MW (Indian norm 4-5 acres/MW for ground-mounted PV)
     temp_coeff: float = -0.0037        # power change per deg C above 25 C (c-Si modules: -0.3 to -0.5 %/deg C)
     noct_c: float = 45.0               # nominal operating cell temperature (c-Si modules: 42-50 deg C)

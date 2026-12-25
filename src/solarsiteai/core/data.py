@@ -7,6 +7,8 @@ used to establish usable land for Stage 1 energy potential calculation.
 import os
 import numpy as np
 
+from solarsiteai.core import cloud
+
 # Layers the pipeline needs. 'inside' is the study-area boundary mask.
 REAL_LAYERS = ["ghi", "temp", "slope", "lulc", "ndvi", "dist_road", "dist_grid",
                "flood", "protected", "income", "inside"]
@@ -16,7 +18,7 @@ MANDATORY_DATA_LAYERS = ["ghi", "temp", "slope", "lulc", "ndvi", "dist_road", "d
                          "flood", "protected", "income"]
 
 # Optional layers loaded automatically when present in cfg.data_dir.
-OPTIONAL_LAYERS = ["cloud_factor"]
+OPTIONAL_LAYERS = ["cloud_frequency", "ghi_clear_sky", "cloud_factor"]
 
 LULC_CLASS_NAMES = {
     0: "Water",
@@ -74,16 +76,17 @@ def load_layers_from_geotiffs(paths: dict):
     return out
 
 
-def valid_data_mask(layers, required_layers=None):
+def valid_data_mask(layers, required_layers=None, cfg=None):
     """Boolean array: True where EVERY required layer present in `layers` has a finite (non-NaN) value."""
     keys = MANDATORY_DATA_LAYERS if required_layers is None else list(required_layers)
     shape = layers["ghi"].shape
     valid = np.ones(shape, dtype=bool)
     for k in keys:
-        if k in layers:
+        if k != "ghi" and k in layers:
             valid &= np.isfinite(layers[k])
-    if "cloud_factor" in layers:
-        valid &= np.isfinite(layers["cloud_factor"]) & (layers["cloud_factor"] >= 0.0)
+    # Only an active radiation input may exclude a location. Diagnostic cloud
+    # frequency (and unused factor rasters) cannot change geographical eligibility.
+    valid &= np.isfinite(cloud.effective_radiation(layers, cfg))
     return valid
 
 
@@ -94,7 +97,7 @@ def exclusion_criteria_masks(layers, cfg):
     Includes explicit missing/NaN data rejection so incomplete raster cells are never treated as usable.
     """
     criteria = {}
-    criteria["Missing / invalid raster data"] = ~valid_data_mask(layers)
+    criteria["Missing / invalid raster data"] = ~valid_data_mask(layers, cfg=cfg)
     for code in cfg.excluded_lulc:
         label = LULC_CLASS_NAMES.get(code, f"class {code}").lower()
         criteria[f"Land cover: {label}"] = layers["lulc"] == code
@@ -163,7 +166,8 @@ def load_real_layers(cfg):
     """Load every real raster from cfg.data_dir, validate alignment, and set grid metadata in `cfg`."""
     import rasterio
     paths = {n: f"{cfg.data_dir}/{n}.tif" for n in REAL_LAYERS}
-    for opt in OPTIONAL_LAYERS:
+    active_optional = OPTIONAL_LAYERS if cfg.radiation_mode == "clear_sky" else ["cloud_frequency"]
+    for opt in active_optional:
         p = f"{cfg.data_dir}/{opt}.tif"
         if os.path.exists(p):
             paths[opt] = p

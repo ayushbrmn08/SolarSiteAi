@@ -11,6 +11,8 @@ reference (for example PVGIS simulations at sample points) and applies it to usa
 """
 import numpy as np
 import pandas as pd
+
+from solarsiteai.core import cloud
 from sklearn.base import clone
 from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import LinearRegression
@@ -26,9 +28,9 @@ ML_FEATURES = ["ghi", "temp", "ndvi", "slope"]   # satellite / terrain inputs of
 def corrected_annual_radiation(ghi, cfg, cloud_factor=None):
     """Cloud-corrected annual solar radiation: H = H_input x F_cloud.
 
-    Uses a spatial `cloud_factor` array if provided (e.g. layers['cloud_factor']),
-    otherwise applies the scalar `cfg.cloud_cover_factor` (default 1.0 when input
-    irradiance already incorporates cloud attenuation).
+    Low-level arithmetic helper for raw clear-sky input. The pipeline resolves
+    the radiation mode once via core.cloud and passes already-effective H with
+    factor=1.0 to avoid applying cloud losses twice.
     """
     factor = getattr(cfg, "cloud_cover_factor", 1.0) if cloud_factor is None else cloud_factor
     return ghi * factor
@@ -61,7 +63,7 @@ def annual_energy_kwh(ghi, temp_c, cfg, cloud_factor=None):
     return installed_capacity_kwp(cfg) * specific_yield_kwh_per_kwp(ghi, temp_c, cfg, cloud_factor=cloud_factor)
 
 
-def energy_statistics(energy_cell, usable, cfg, area_summary=None):
+def energy_statistics(energy_cell, usable, cfg, area_summary=None, radiation=None):
     """Summary of annual energy over usable cells. One unit convention: GWh per year (a cell is a fully built cell)."""
     vals = energy_cell[usable] / 1e6
     if vals.size == 0:
@@ -73,7 +75,7 @@ def energy_statistics(energy_cell, usable, cfg, area_summary=None):
         ("Cell area", cell_ha, "hectares", "Area of one grid cell"),
         ("Land use", cfg.land_use_ha_per_mwp, "ha per MWp", "Land needed per MWp of installed PV"),
         ("Performance ratio (PR)", cfg.performance_ratio, "ratio", "System performance ratio (excludes temperature losses)"),
-        ("Cloud-cover correction factor (F_cloud)", getattr(cfg, "cloud_cover_factor", 1.0), "factor", "Default atmospheric cloud correction factor"),
+        ("Additional radiation multiplier (F_cloud)", float(np.mean(radiation.factor[usable])) if radiation is not None and radiation.factor is not None else 1.0, "factor", "Mean applied factor in clear-sky mode; 1.0 for all-sky input (not a measure of cloudiness)"),
         ("Installed capacity per cell", cap_mwp, "MWp", "Capacity of one fully built cell"),
     ]
     if area_summary is not None:
@@ -100,8 +102,7 @@ def energy_statistics(energy_cell, usable, cfg, area_summary=None):
 
 def energy_parameter_changes(layers, usable, cfg):
     """How much each change of assumption moved the mean energy per usable cell (same cells, one change at a time)."""
-    cloud = layers.get("cloud_factor")
-    H_grid = corrected_annual_radiation(layers["ghi"], cfg, cloud_factor=cloud)
+    H_grid = cloud.effective_radiation(layers, cfg)
     ghi, temp = H_grid[usable], layers["temp"][usable]
     cell_ha = cfg.cell_size_m ** 2 / 1e4
     earlier = dict(kwp=cell_ha * 1e4 * 0.40 * 0.20 * 1.0, beta=-0.004, dT=20.0, pr=0.80)
@@ -137,13 +138,13 @@ def energy_scenarios(layers, usable, cfg, candidate_mask, correction_ratio=1.0, 
     usable_b = np.asarray(usable, dtype=bool)
     eligible_b = usable_b if eligible is None else np.asarray(eligible, dtype=bool)
     cand_b = np.asarray(candidate_mask, dtype=bool)
-    cloud = layers.get("cloud_factor")
+    H_grid = cloud.effective_radiation(layers, cfg)
     scenarios = {"Low": replace(cfg, land_use_ha_per_mwp=5 * 0.4047, temp_coeff=-0.005, noct_c=50.0),
                  "Base": cfg,
                  "High": replace(cfg, land_use_ha_per_mwp=3 * 0.4047, temp_coeff=-0.003, noct_c=42.0)}
     rows = []
     for name, c in scenarios.items():
-        e = annual_energy_kwh(layers["ghi"], layers["temp"], c, cloud_factor=cloud) * correction_ratio
+        e = annual_energy_kwh(H_grid, layers["temp"], c, cloud_factor=1.0) * correction_ratio
         usable_gwh = float(np.nansum(e[usable_b]) / 1e6) if usable_b.any() else 0.0
         eligible_gwh = float(np.nansum(e[eligible_b]) / 1e6) if eligible_b.any() else 0.0
         cand_gwh = float(np.nansum(e[cand_b]) / 1e6) if cand_b.any() else 0.0
@@ -167,11 +168,13 @@ def block_ids(shape, block):
     return (r // block) * (shape[1] // block + 1) + (c // block)
 
 
-def feature_matrix(layers, rows=None, cols=None):
-    """Feature table (one row per cell) from the layers in ML_FEATURES."""
+def feature_matrix(layers, rows=None, cols=None, cfg=None):
+    """ML features use effective H rather than uncorrected input radiation."""
+    H = cloud.effective_radiation(layers, cfg)
+    arrays = [H if n == "ghi" else layers[n] for n in ML_FEATURES]
     if rows is None:
-        return np.stack([layers[n].ravel() for n in ML_FEATURES], axis=1)
-    return np.stack([layers[n][rows, cols] for n in ML_FEATURES], axis=1)
+        return np.stack([a.ravel() for a in arrays], axis=1)
+    return np.stack([a[rows, cols] for a in arrays], axis=1)
 
 
 def load_reference(path, shape):

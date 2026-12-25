@@ -50,9 +50,11 @@ def parameter_arrays(layers, cfg, land_cover_score):
     lc = np.zeros(cfg.shape)
     for code, score in _clean(land_cover_score).items():
         lc[layers["lulc"] == int(code)] = score
+    from solarsiteai.core import cloud
+    H = cloud.effective_radiation(layers, cfg)
     return {
-        "yield": E.specific_yield_kwh_per_kwp(layers["ghi"], layers["temp"], cfg),
-        "ghi": layers["ghi"], "temp": layers["temp"], "slope": layers["slope"],
+        "yield": E.specific_yield_kwh_per_kwp(H, layers["temp"], cfg, cloud_factor=1.0),
+        "ghi": H, "temp": layers["temp"], "slope": layers["slope"],
         "dist_grid": layers["dist_grid"], "dist_road": layers["dist_road"], "ndvi": layers["ndvi"],
         "income": layers["income"], "flood": layers["flood"],
         "protected": (layers["protected"] != 0).astype(float), "land_cover_score": lc,

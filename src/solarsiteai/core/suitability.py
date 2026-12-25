@@ -16,7 +16,7 @@ import os
 import numpy as np
 import pandas as pd
 
-from solarsiteai.core import energy as E
+from solarsiteai.core import cloud
 
 # +1 = benefit criterion (higher is better), -1 = cost criterion (lower is better)
 CRITERIA = {"ghi": 1, "temp": -1, "slope": -1, "dist_grid": -1, "dist_road": -1, "ndvi": -1, "income": 1}
@@ -24,11 +24,7 @@ CRITERIA = {"ghi": 1, "temp": -1, "slope": -1, "dist_grid": -1, "dist_road": -1,
 
 def effective_radiation(layers, cfg=None):
     """Return Stage 1 effective (cloud-corrected) annual solar radiation H = H_input x F_cloud."""
-    ghi = layers["ghi"]
-    cloud = layers.get("cloud_factor")
-    if cfg is None:
-        return ghi if cloud is None else ghi * cloud
-    return E.corrected_annual_radiation(ghi, cfg, cloud_factor=cloud)
+    return cloud.effective_radiation(layers, cfg)
 
 
 def suitability_valid_data_mask(layers, cfg=None):
@@ -99,7 +95,7 @@ def apply_suitability_cutoffs(layers, usable_mask, cfg):
 def scaled_criteria(layers, eligible, cfg=None):
     """Rescale each criterion to 0-1 STRICTLY over eligible cells (1 = better; ineligible cells = NaN).
 
-    Uses Stage 1 effective (cloud-corrected) radiation for 'ghi' when `cfg` or `cloud_factor` is provided.
+    Uses the same Stage 1 effective radiation for 'ghi' in the selected radiation mode.
     Raises ValueError if no eligible cells remain or if any eligible cell contains non-finite values.
     """
     eligible_b = np.asarray(eligible, dtype=bool)

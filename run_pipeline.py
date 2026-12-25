@@ -28,7 +28,7 @@ from sklearn.base import clone
 from config import Config
 from solarsiteai.analysis import accounting, districts, sensitivity
 from solarsiteai.core import candidates as C
-from solarsiteai.core import data
+from solarsiteai.core import cloud, data
 from solarsiteai.core import energy as E
 from solarsiteai.core import suitability as S
 from solarsiteai.ml import ml_branch
@@ -45,47 +45,54 @@ def load_inputs(cfg):
 
 def run_energy(cfg, layers, usable_mask, area_summary, reference):
     """Stage 1: Annual PV energy potential over usable land: E = A x H x eta x PR."""
-    cloud = layers.get("cloud_factor")
-    phys = E.annual_energy_kwh(layers["ghi"], layers["temp"], cfg, cloud_factor=cloud)
+    radiation = cloud.resolve_radiation(layers, cfg)
+    H = radiation.effective
+    phys = E.annual_energy_kwh(H, layers["temp"], cfg, cloud_factor=1.0)
     inside = layers["inside"] >= 0.5
     ratio, comparison, validation = np.ones(cfg.shape), None, None
-
-    if reference is None:
-        print("\n[Stage 1] No PV reference found: energy is physics-only (E = A x H x eta x PR). "
-              "Run data_prep/pvgis/fetch_pvgis_reference.py to enable PVGIS ML calibration.")
-    else:
+    if reference is not None and len(reference):
+        # Explicit clear-sky correction can invalidate some reference cells.
+        # Only fit finite, positive yield pairs and complete features.
         r, c = reference["raster_row"].to_numpy(int), reference["raster_col"].to_numpy(int)
-        ref_y = reference["reference_kwh_per_kwp"].to_numpy()
-        cloud_pts = cloud[r, c] if cloud is not None else None
-        phys_y = E.specific_yield_kwh_per_kwp(layers["ghi"][r, c], layers["temp"][r, c], cfg, cloud_factor=cloud_pts)
-        X = E.feature_matrix(layers, r, c)
+        ref_y = reference["reference_kwh_per_kwp"].to_numpy(float)
+        phys_y = E.specific_yield_kwh_per_kwp(H[r, c], layers["temp"][r, c], cfg, cloud_factor=1.0)
+        X = E.feature_matrix(layers, r, c, cfg=cfg)
+        keep = inside[r, c] & np.isfinite(ref_y) & (ref_y > 0) & np.isfinite(phys_y) & (phys_y > 0) & np.isfinite(X).all(axis=1)
+        reference = reference.loc[keep].reset_index(drop=True)
+        r, c, ref_y, phys_y, X = r[keep], c[keep], ref_y[keep], phys_y[keep], X[keep]
+    if reference is None or len(reference) == 0:
+        print("\n[Stage 1] No valid PV reference found: energy is physics-only (E = A x H x eta x PR).")
+    else:
         groups = E.block_ids(cfg.shape, cfg.block_size_cells)[r, c]
-        comparison, oof = E.spatial_cv_correction(E.get_regressors(cfg.seed), X, phys_y, ref_y, groups, cfg.n_splits)
-        print(f"\n[Stage 1] Energy ML correction - spatial-block CV on {len(reference)} reference points (kWh/kWp/year)\n",
-              comparison.round(3).to_string())
-        ml_rows = comparison.drop(index=["Physics only", "Physics x mean ratio"])
-        best_label = ml_rows["RMSE"].idxmin()
-        best = best_label.replace("Physics + ", "")
-        beats = ml_rows.loc[best_label, "RMSE"] < comparison.loc["Physics x mean ratio", "RMSE"]
-        print(f"Best correction model (RMSE): {best}. It {'beats' if beats else 'does NOT beat'} a constant offset "
-              f"(Physics x mean ratio), so the pipeline applies "
-              f"{'the ML correction model' if beats else 'the constant-ratio calibration baseline (fallback)'}.")
-        if beats:
-            model = clone(E.get_regressors(cfg.seed)[best]).fit(X, ref_y / phys_y)
-            valid_in = inside & np.all([np.isfinite(layers[n]) for n in E.ML_FEATURES], axis=0)
-            ratio[valid_in] = model.predict(np.stack([layers[n][valid_in] for n in E.ML_FEATURES], axis=1))
-            selected_label = best_label
+        if len(np.unique(groups)) < cfg.n_splits or len(ref_y) < 2 * cfg.n_splits:
+            ratio[inside] = float(np.mean(ref_y / phys_y))
+            print(f"[Stage 1] Insufficient valid reference points/spatial groups for {cfg.n_splits}-fold CV; applying only an unvalidated constant calibration.")
         else:
-            const_ratio = float(np.mean(ref_y / phys_y))
-            ratio[inside] = const_ratio
-            selected_label = "Physics x mean ratio"
-        validation = dict(reference=reference, ref_y=ref_y, oof=oof, best=selected_label)
+            comparison, oof = E.spatial_cv_correction(E.get_regressors(cfg.seed), X, phys_y, ref_y, groups, cfg.n_splits)
+            print(f"\n[Stage 1] Energy ML correction - spatial-block CV on {len(reference)} reference points (kWh/kWp/year)\n",
+                  comparison.round(3).to_string())
+            ml_rows = comparison.drop(index=["Physics only", "Physics x mean ratio"])
+            best_label = ml_rows["RMSE"].idxmin()
+            best = best_label.replace("Physics + ", "")
+            beats = ml_rows.loc[best_label, "RMSE"] < comparison.loc["Physics x mean ratio", "RMSE"]
+            print(f"Best correction model (RMSE): {best}. It {'beats' if beats else 'does NOT beat'} a constant offset "
+                  f"(Physics x mean ratio), so the pipeline applies "
+                  f"{'the ML correction model' if beats else 'the constant-ratio calibration baseline (fallback)'}.")
+            if beats:
+                model = clone(E.get_regressors(cfg.seed)[best]).fit(X, ref_y / phys_y)
+                valid_in = inside & np.isfinite(H) & np.all([np.isfinite(layers[n]) for n in E.ML_FEATURES if n != "ghi"], axis=0)
+                rr, cc = np.nonzero(valid_in)
+                ratio[valid_in] = model.predict(E.feature_matrix(layers, rr, cc, cfg=cfg))
+                selected_label = best_label
+            else:
+                ratio[inside] = float(np.mean(ref_y / phys_y))
+                selected_label = "Physics x mean ratio"
+            validation = dict(reference=reference, ref_y=ref_y, oof=oof, best=selected_label)
         if usable_mask.any():
             print(f"Mean correction ratio over usable land: {ratio[usable_mask].mean():.3f}")
-
     energy_all = np.where(inside, phys * ratio, np.nan)
     energy_cell = np.where(usable_mask, phys * ratio, 0.0)
-    stats = E.energy_statistics(energy_cell, usable_mask, cfg, area_summary=area_summary)
+    stats = E.energy_statistics(energy_cell, usable_mask, cfg, area_summary=area_summary, radiation=radiation)
     print("\n[Stage 1] Solar energy potential (usable land: A = A_total - A_exclusion)\n",
           stats.round(3).to_string(index=False))
     return energy_all, energy_cell, ratio, stats, comparison, validation
@@ -125,8 +132,15 @@ def run_suitability(cfg, layers, usable_mask):
     return eligible, cutoff_failures, score, pct, table, one_at_a_time, stability, ml1_info
 
 
-def main(tables=False, ml_suitability=False, ml_ranking=False):
+def main(tables=False, ml_suitability=False, ml_ranking=False, radiation_mode=None):
     cfg = Config()
+    if radiation_mode is not None:
+        cfg.radiation_mode = radiation_mode
+    # Preserve default all-sky result files when experimenting with clear-sky correction.
+    if cfg.radiation_mode == "clear_sky":
+        cfg.maps_dir = os.path.join(cfg.maps_dir, "clear_sky")
+        cfg.tables_dir = os.path.join(cfg.tables_dir, "clear_sky")
+        cfg.reports_dir = os.path.join(cfg.reports_dir, "clear_sky")
     cfg.enable_ml_suitability_refinement = bool(ml_suitability or cfg.enable_ml_suitability_refinement)
     cfg.enable_ml_candidate_ranking = bool(ml_ranking or cfg.enable_ml_candidate_ranking)
 
@@ -140,6 +154,16 @@ def main(tables=False, ml_suitability=False, ml_ranking=False):
     # ---- STAGE 1: Exclusion Mask (OR) -> Usable Area -> Energy Potential
     layers, excl_mask, area_summary, _ = load_inputs(cfg)
     usable_mask = area_summary["usable_mask"]
+    radiation = cloud.resolve_radiation(layers, cfg)
+    frequency = cloud.cloud_frequency(layers)
+    if radiation.mode == "all_sky":
+        print("[Cloud] All-sky mode: supplied ghi.tif already includes cloud losses. No additional radiation multiplier applied.")
+        if any(os.path.exists(os.path.join(cfg.data_dir, n + ".tif")) for n in ("cloud_factor", "ghi_clear_sky")):
+            print("[Cloud] Clear-sky inputs are ignored unless --radiation-mode clear_sky is selected.")
+    else:
+        print("[Cloud] Clear-sky mode: effective H = ghi_clear_sky * transmission factor.")
+    if frequency is not None:
+        print("[Cloud] Historical cloud frequency is a diagnostic only; it does not change eligibility, AHP scores or energy.")
     if not usable_mask.any():
         raise ValueError("No usable cells remain after Stage 1 geographical exclusions and missing-data checks.")
     print(f"[Stage 1] Total study area: {area_summary['total_area_km2']:,.1f} km2 | "
@@ -177,8 +201,24 @@ def main(tables=False, ml_suitability=False, ml_ranking=False):
     print("\nEligible land reconciliation\n", waterfall.round(0).to_string(index=False))
     print("\nEnergy scenarios (documented parameter ranges)\n", scenarios.round(1).to_string(index=False))
 
+    # ---- Cloud diagnostics are not an additional AHP criterion or radiation loss.
+    cloud_table = cloud.diagnostics(layers, cfg, {
+        "study_area": layers["inside"] >= 0.5,
+        "stage1_usable": usable_mask,
+        "stage2_eligible": eligible,
+        "stage3_candidates": cand > 0,
+    })
+    if frequency is not None or radiation.factor is not None:
+        print("\nCloud and effective radiation diagnostics\n", cloud_table.round(3).to_string(index=False))
+
     # ---- Maps (always saved to outputs/maps/)
     ctx = plotting.make_context(cfg, layers, eligible)
+    plotting.save_effective_radiation_map(out_map("effective_radiation_map.png"), ctx, radiation.effective)
+    if frequency is not None:
+        plotting.save_cloud_frequency_map(out_map("cloud_frequency_map.png"), ctx, frequency)
+    if radiation.factor is not None:
+        plotting.save_cloud_transmission_map(out_map("cloud_transmission_map.png"), ctx, radiation.factor)
+        plotting.save_cloud_loss_map(out_map("cloud_radiation_loss_map.png"), ctx, radiation.clear_sky-radiation.effective)
     plotting.save_suitability_map(out_map("suitability_map.png"), ctx, pct)
     plotting.save_energy_map(out_map("energy_map.png"), ctx, np.where(usable_mask, energy_cell, np.nan))
     plotting.save_criteria_maps(out_map("criteria_maps.png"), ctx, weights)
@@ -190,6 +230,7 @@ def main(tables=False, ml_suitability=False, ml_ranking=False):
         weights.to_csv(out_tbl("suitability_weights.csv"), index=False)
         sens_table.to_csv(out_tbl("weight_sensitivity.csv"), index=False)
         energy_stats.to_csv(out_tbl("energy_statistics.csv"), index=False)
+        cloud_table.to_csv(out_tbl("cloud_diagnostics.csv"), index=False)
         changes.to_csv(out_tbl("energy_assumption_changes.csv"), index=False)
         scenarios.to_csv(out_tbl("energy_scenarios.csv"), index=False)
         breakdown.to_csv(out_tbl("exclusion_breakdown.csv"), index=False)
@@ -215,5 +256,8 @@ if __name__ == "__main__":
     parser.add_argument("--tables", action="store_true", help="also save CSV tables (outputs/tables/) and charts (outputs/reports/)")
     parser.add_argument("--ml-suitability", action="store_true", help="enable optional ML1 suitability refinement on eligible cells")
     parser.add_argument("--ml-ranking", action="store_true", help="enable optional ML2 candidate ranking on eligible sites")
+    parser.add_argument("--radiation-mode", choices=["all_sky", "clear_sky"], default=None,
+                        help="all_sky (default; no extra loss) or explicit clear_sky correction")
     args = parser.parse_args()
-    main(tables=args.tables, ml_suitability=args.ml_suitability, ml_ranking=args.ml_ranking)
+    main(tables=args.tables, ml_suitability=args.ml_suitability, ml_ranking=args.ml_ranking,
+         radiation_mode=args.radiation_mode)

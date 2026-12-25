@@ -48,6 +48,8 @@ def parse_args():
     p.add_argument("--top", type=float, help="share of eligible land kept as priority areas (default from the config file)")
     p.add_argument("--config", default=I.CONFIG_FILE, help="index configuration file")
     p.add_argument("--tables", action="store_true", help="also save CSV tables")
+    p.add_argument("--radiation-mode", choices=["all_sky", "clear_sky"], default=None,
+                   help="same effective radiation mode as run_pipeline.py")
     return p.parse_args()
 
 
@@ -85,6 +87,11 @@ def main():
         raise SystemExit("--top must be between 0 and 1, for example 0.10")
 
     cfg = Config()
+    if args.radiation_mode is not None:
+        cfg.radiation_mode = args.radiation_mode
+    if cfg.radiation_mode == "clear_sky":
+        cfg.maps_dir = os.path.join(cfg.maps_dir, "clear_sky")
+        cfg.tables_dir = os.path.join(cfg.tables_dir, "clear_sky")
     maps_dir = os.path.join(cfg.maps_dir, "indices")
     tables_dir = os.path.join(cfg.tables_dir, "indices")
     os.makedirs(maps_dir, exist_ok=True)
@@ -95,6 +102,9 @@ def main():
     layers = data.load_real_layers(cfg)
     inside = layers["inside"] >= 0.5
     arrays = I.parameter_arrays(layers, cfg, config["land_cover_score"])
+    inside &= np.logical_and.reduce([np.isfinite(v) for v in arrays.values()])
+    if not inside.any():
+        raise ValueError("No complete raster cells remain for index calculation.")
     standard = I.build_standard_indices(config, arrays, inside)
     ctx = plotting.make_context(cfg, layers, inside)
 
@@ -112,7 +122,7 @@ def main():
     summaries = {}
     for name, weights, rules in cases:
         index = I.build_index(weights, arrays, standard, inside, f"use case '{name}'")
-        eligible = I.eligibility(layers, rules)
+        eligible = I.eligibility(layers, rules) & inside
         mask, table = I.priority_areas(index, eligible, top, cfg, layers)
         title = f"Use-case index: {name}"
         plotting.save_index_map(out_map(f"usecase_{name}_index.png"), ctx, index, title, title, "PuBuGn")
