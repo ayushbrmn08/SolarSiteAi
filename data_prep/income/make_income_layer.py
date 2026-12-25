@@ -5,7 +5,8 @@ Usage (from the project root):
     python data_prep/make_income_layer.py                             # fallback: nearest district centroid (crude)
 
 Needs: pip install rasterio geopandas scipy pandas numpy
-Input : real_data/jharkhand_district_income_24.csv  (columns: district, per_capita_income_inr, centroid_lat, centroid_lon)
+Input : real_data/<INCOME_CSV>  (default jharkhand_district_income_24.csv; set the INCOME_CSV environment variable for another region)
+          (columns: district, per_capita_income_inr, centroid_lat, centroid_lon)
 Output: real_data/income.tif      income scaled 0-1 across the 24 districts (what run_stage1.py expects)
         real_data/income_inr.tif  raw per-capita income in INR, for reference
 An existing income.tif is OVERWRITTEN (a note is printed). Copy your VIIRS night-lights income.tif elsewhere first if you want to keep it.
@@ -24,13 +25,14 @@ from scipy.ndimage import distance_transform_edt
 
 ROOT = Path(os.environ.get("PROJECT_ROOT", "."))
 REF = ROOT / "real_data" / "ghi.tif"
-CSV = ROOT / "real_data" / "jharkhand_district_income_24.csv"
+CSV = ROOT / "real_data" / os.environ.get("INCOME_CSV", "jharkhand_district_income_24.csv")   # set INCOME_CSV for another region
 OUT = ROOT / "real_data"
 
 # Boundary-file columns. The first district column found is used (geoBoundaries: shapeName, GADM: NAME_2).
 # The state filter applies only if the file has STATE_COL (GADM does, geoBoundaries does not).
 DISTRICT_COLS = ("shapeName", "NAME_2", "DISTRICT", "dt_name")
-STATE_COL, STATE_VALUE = "NAME_1", "Jharkhand"
+STATE_COL = "NAME_1"
+STATE_VALUE = os.environ.get("STATE_NAME", "Jharkhand")      # set STATE_NAME for another region
 MAX_FILL_CELLS = 3          # fill border slivers (boundary files disagree slightly) up to this many cells
 
 

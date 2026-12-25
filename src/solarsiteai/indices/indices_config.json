@@ -1,0 +1,43 @@
+{
+  "_note": "Design choices, not published values. Weights are signed: + means higher is better, - means lower is better. They are rescaled to sum to 1 (by absolute value). Edit freely, or build your own index with --custom.",
+
+  "land_cover_score": {
+    "_note": "Environmental score of each land-cover class: 1 = low impact, 0 = high impact. Classes: 0 water, 1 forest, 2 barren/grass/shrub, 3 cropland, 4 built-up.",
+    "0": 0.0, "1": 0.0, "2": 1.0, "3": 0.4, "4": 0.2
+  },
+
+  "indices": {
+    "solar_potential": {
+      "_description": "Energy a site can yield: annual yield of 1 kWp (radiation, temperature and losses).",
+      "yield": 1.0
+    },
+    "economic_feasibility": {
+      "_description": "Cost and revenue drivers: yield, grid connection, road access, site preparation and local economic activity.",
+      "yield": 0.30, "dist_grid": -0.30, "dist_road": -0.20, "slope": -0.10, "income": 0.10
+    },
+    "environmental_risk": {
+      "_description": "Environmental safety (higher = lower risk): flood, vegetation loss, land-cover sensitivity, protected areas, erosion.",
+      "flood": -0.30, "land_cover_score": 0.30, "ndvi": -0.15, "protected": -0.15, "slope": -0.10
+    }
+  },
+
+  "use_cases": {
+    "utility": {
+      "_description": "Ground-mounted utility-scale solar farm.",
+      "weights": {"solar_potential": 0.40, "economic_feasibility": 0.35, "environmental_risk": 0.25},
+      "eligible": {"lulc_allowed": [2], "max_slope_deg": 5, "max_flood_risk": 0.5, "exclude_protected": true}
+    },
+    "distributed": {
+      "_description": "Rooftop and near-demand solar in built-up areas (at 1 km resolution only city cells qualify).",
+      "weights": {"solar_potential": 0.30, "economic_feasibility": 0.20, "income": 0.30, "dist_grid": -0.20},
+      "eligible": {"lulc_allowed": [4], "max_slope_deg": 15, "max_flood_risk": 0.5, "exclude_protected": true}
+    },
+    "offgrid": {
+      "_description": "Off-grid / rural electrification priority: good sun, far from the grid, low local economic activity.",
+      "weights": {"solar_potential": 0.35, "dist_grid": 0.35, "income": -0.20, "environmental_risk": 0.10},
+      "eligible": {"lulc_allowed": [2, 3, 4], "max_slope_deg": 15, "max_flood_risk": 0.5, "exclude_protected": true}
+    }
+  },
+
+  "top_fraction": 0.10
+}

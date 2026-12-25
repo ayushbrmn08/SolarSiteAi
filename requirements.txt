@@ -6,4 +6,6 @@ matplotlib
 rasterio
 geopandas
 osmnx
-xgboost
+xgboost  # optional, used if installed
+
+openpyxl  # AHP expert-form preparation and aggregation
