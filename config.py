@@ -1,4 +1,4 @@
-"""Central configuration. Every value is documented in ASSUMPTIONS.md with its basis and source."""
+"""Central configuration. See ASSUMPTIONS.md for evidence and project choices."""
 from dataclasses import dataclass
 from typing import Optional
 
@@ -22,21 +22,21 @@ class Config:
     show_districts: bool = True        # draw district boundaries and names (needs real_data/districts.geojson)
 
     # ---- Stage 1: Hard geographical / physical exclusion criteria (combined via OR)
-    max_slope_deg: float = 5.0         # literature range 5-15 deg for ground-mounted PV; 5 = ideal / strict end
-    max_flood_risk: float = 0.5        # maximum share of a cell flooded to > 0.5 m in a 100-year flood
+    max_slope_deg: float = 5.0         # project cutoff; within a range discussed by Kereush & Perovych (2017)
+    max_flood_risk: float = 0.5        # project cutoff on supplied flood-risk value; original hazard definition unverified
     excluded_lulc: tuple = (0, 1, 3, 4)  # 0 water, 1 forest, 3 cropland, 4 built-up (only barren / grass / shrub remains)
-    exclude_protected: bool = True     # exclude WDPA protected areas
+    exclude_protected: bool = True     # exclude supplied protected-area mask
 
     # ---- Stage 1: Radiation modes. Existing ghi.tif is all-sky and already includes cloud attenuation.
     radiation_mode: str = "all_sky"   # "all_sky" (default) or "clear_sky" (explicit opt-in)
     # Clear-sky mode uses ghi_clear_sky.tif x cloud_factor.tif (or a justified explicit scalar).
     # Historical cloud_frequency.tif is diagnostic only and is never applied as a transmission factor.
     cloud_cover_factor: float = 1.0   # optional scalar for clear_sky mode only; do not combine with a factor raster
-    land_use_ha_per_mwp: float = 1.8   # 4.5 acres per MW (Indian norm 4-5 acres/MW for ground-mounted PV)
+    land_use_ha_per_mwp: float = 1.8   # project density assumption (~4.45 acres/MWp), not an official norm
     temp_coeff: float = -0.0037        # power change per deg C above 25 C (c-Si modules: -0.3 to -0.5 %/deg C)
     noct_c: float = 45.0               # nominal operating cell temperature (c-Si modules: 42-50 deg C)
-    operating_irradiance_wm2: float = 700.0  # typical irradiance while generating, used for the cell temperature rise
-    performance_ratio: float = 0.86    # system losses of 14% (PVGIS / PVWatts default), excluding temperature effects (never assumed = 1)
+    operating_irradiance_wm2: float = 700.0  # representative irradiance assumption for cell temperature rise
+    performance_ratio: float = 0.86    # residual system-loss factor (1 - 0.14); thermal derating modeled separately
 
     # ---- Stage 1: Energy PVGIS reference calibration (see data_prep/pvgis/fetch_pvgis_reference.py)
     pv_reference_file: str = "pv_reference.csv"
@@ -50,7 +50,7 @@ class Config:
     # Set any individual cutoff to None to treat that criterion as preference-only.
     max_dist_road_km: Optional[float] = 25.0     # maximum permissible distance from main roads (km)
     max_dist_grid_km: Optional[float] = 30.0     # maximum permissible distance from power grid (km)
-    max_ndvi: Optional[float] = 0.60             # maximum vegetation / forest canopy index (NDVI)
+    max_ndvi: Optional[float] = 0.60             # maximum vegetation index (NDVI)
     min_ghi_kwh_m2: Optional[float] = 1000.0     # minimum effective (cloud-corrected) annual radiation (kWh/m2/year)
     max_temp_c: Optional[float] = 45.0           # maximum mean air temperature (deg C)
     min_income: Optional[float] = None           # preference-only by default (None); set in [0, 1] to enforce a hard economic-activity floor

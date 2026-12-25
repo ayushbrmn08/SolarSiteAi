@@ -3,7 +3,7 @@
 Stage 1 of the sequential SolarSiteAI workflow:
     1. Usable area:  A = A_total - A_exclusion  (from the OR-combined exclusion mask).
     2. Radiation:    H = H_input x F_cloud      (annual solar radiation with cloud-cover correction).
-    3. Physics:      E = A x H x eta x PR       (preserving existing panel efficiency, thermal derating, and PR = 0.86).
+    3. Physics:      E = A x H x eta x PR       (capacity per land area, thermal derating, and residual loss factor = 0.86).
 
 The optional ML model does NOT replace the physics. It learns a correction ratio  reference / physics  from a PV
 reference (for example PVGIS simulations at sample points) and applies it to usable cells:
@@ -44,8 +44,9 @@ def cell_temperature(temp_c, cfg):
 def specific_yield_kwh_per_kwp(ghi, temp_c, cfg, cloud_factor=None):
     """Annual yield of 1 kWp (kWh per kWp per year) = H x (1 + beta x (T_cell - 25)) x PR.
 
-    This is the E = A x H x eta x PR equation per kWp: A x eta_STC is exactly 1 kWp per 1 kW/m2.
-    Preserves the existing panel efficiency / thermal derating and performance ratio (PR != 1).
+    The numerical division by STC irradiance (1 kW/m2) is implicit. Installed
+    capacity per land area represents module efficiency and land coverage;
+    thermal derating and a residual system-loss factor are applied separately.
     """
     H = corrected_annual_radiation(ghi, cfg, cloud_factor=cloud_factor)
     thermal = 1.0 + cfg.temp_coeff * (cell_temperature(temp_c, cfg) - 25.0)

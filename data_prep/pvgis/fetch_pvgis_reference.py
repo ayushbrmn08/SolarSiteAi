@@ -1,10 +1,10 @@
 """Build real_data/pv_reference.csv: PV yield at sample points from PVGIS (EU Joint Research Centre).
 
-PVGIS is a validated PV simulation tool that uses satellite irradiance and temperature data. It is used here as a
-reference to correct the simple physics estimate. It is a SIMULATION, not measured plant output.
+PVGIS is a modeled PV yield reference, not measured plant output. This script describes intended requests;
+individual request logs and exact settings for the original supplied CSV are unavailable.
 
 Usage (from the project root, needs internet and rasterio):
-    python data_prep/fetch_pvgis_reference.py
+    python data_prep/pvgis/fetch_pvgis_reference.py
 
 Output columns: raster_row, raster_col, lat, lon, reference_kwh_per_kwp  (annual yield of 1 kWp, optimal tilt).
 Resumable: points already in the file are skipped. Not tested against the live service here: if requests fail,
