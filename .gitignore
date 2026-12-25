@@ -1,5 +1,12 @@
+# Local runtime datasets (included in the distribution ZIP, never tracked by Git)
+/real_data/
+
+# Generated results (created automatically by the pipeline)
+/outputs/
+
+# Python caches and local environments
 __pycache__/
-cache/
-real_data/
-outputs/
 *.pyc
+.pytest_cache/
+.venv/
+venv/
