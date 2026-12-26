@@ -83,6 +83,45 @@ def suitability_cutoff_breakdown(layers, usable_mask, eligible_mask, cfg):
     return pd.concat([header.iloc[[0]], table, header.iloc[[1]]], ignore_index=True)
 
 
+def cutoff_impact(layers, cfg, usable, eligible, weights):
+    """Diagnostic only: compare the top AHP-only usable cells with hard Stage 2 cutoffs.
+
+    Keep the run's selected weights, but normalize/rank over all scoreable Stage 1
+    usable cells before applying thresholds. Missing data cannot be scored. The
+    hypothetical scores are never used for actual suitability or candidate ranking.
+    Rule failures can overlap; only the union is a unique removed-cell count.
+    """
+    usable = np.asarray(usable, dtype=bool)
+    eligible = np.asarray(eligible, dtype=bool)
+    expected, failures = S.apply_suitability_cutoffs(layers, usable, cfg)
+    if not np.array_equal(eligible, expected):
+        raise ValueError("Cutoff impact requires the actual Stage 2 eligibility mask.")
+    scoreable = usable & S.suitability_valid_data_mask(layers, cfg)
+    top = np.zeros(usable.shape, dtype=bool)
+    if scoreable.any():
+        _, pct, _ = S.compute_suitability(layers, scoreable, weights, cfg=cfg)
+        top = scoreable & (pct >= 1.0 - cfg.candidate_top_fraction)
+    n_top = int(top.sum())
+    cell_km2 = cfg.cell_size_m ** 2 / 1e6
+
+    def row(check, mask, top_scope=False):
+        n = int(mask.sum())
+        return {"check": check, "cells": n, "area_km2": n * cell_km2,
+                "share_of_top": n / n_top if top_scope and n_top else np.nan}
+
+    rows = [
+        row("Stage 1 usable land", usable),
+        row("Usable land with valid suitability data (AHP-only baseline)", scoreable),
+        row("Usable land with missing suitability data (not scored)", usable & ~scoreable),
+        row("Stage 2 eligible land", eligible),
+        row(f"Top {cfg.candidate_top_fraction:.0%} by weighted score without cutoffs", top, True),
+        row("Top baseline cells rejected by any Stage 2 cutoff", top & ~eligible, True),
+    ]
+    rows.extend(row(f"Top baseline cells failing: {name}", top & fails, True)
+                for name, fails in failures.items())
+    return pd.DataFrame(rows)
+
+
 def eligibility_waterfall(layers, cfg):
     """Why the Stage 1 usable area changed between the earlier and the current rules (same layers, one change at a time)."""
     inside = layers["inside"] >= 0.5
