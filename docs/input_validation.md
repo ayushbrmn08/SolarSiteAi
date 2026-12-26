@@ -18,6 +18,8 @@ The validation environment provided GDAL rather than Rasterio and did not have X
 
 The bundled maps, tables and reports were regenerated for the all-sky and explicit clear-sky runs using the updated slope (10°), grid-distance (40 km) and NDVI (0.65) thresholds with the cloud diagnostic layer, with optional suitability and candidate-ranking ML disabled. All energy figures are theoretical full-build-out potential rather than forecasts. The comparison with the supplied reference attributed to PVGIS is simulation-based calibration, not independent validation against metered generation. The supplied 300-point CSV supports spatial cross-validation. Small or invalid reference sets can fall back to physics-only or constant-ratio calibration. Explicit clear-sky mode was tested with synthetic and supplied real paired inputs. The explicit-mode results are separated under `clear_sky/` subdirectories; all-sky results remain preserved. The raw NetCDF was converted locally, not through the failed hourly GEE tasks.
 
+The current larger-site Stage 3 scenario was rerun in both radiation modes using the same GDAL-derived real inputs. All six test scripts passed, including constrained growth, excluded-cell safeguards, minimum-capacity filtering, seed-only compatibility, area/energy reconciliation and district shortlist ranking. With the 45% seed fraction, 55% eligible growth threshold and 200 MWp minimum, the all-sky run starts from 3,047 seed cells, adds 162 eligible cells to reach 3,209 before the size filter, and retains 155 sites covering 976 km². In the explicit clear-sky run, 3,047 seed cells grow by 145 cells to 3,192, leaving 155 sites covering 959 km². The cutoff-impact audit reports 3,049 baseline top-ranked cells, with none rejected by Stage 2 in either mode. Stage 1 and Stage 2 energy and eligibility computations are unchanged; candidate totals and rank normalization are recomputed from the retained site set. The maps show the top 15 statewide sites and a separate district-best shortlist numbered consecutively, with unchanged statewide ranks retained in the table and CSV. The standalone indices were regenerated in both radiation modes for the three standard indices and all three use-case presets. See the [findings gallery](findings.md) for the documentation copies of the generated maps and reports.
+
 ## Reproduce locally
 
 From the project root:
@@ -26,7 +28,8 @@ From the project root:
 pip install -r requirements.txt
 python run_pipeline.py --tables
 python run_pipeline.py --tables --radiation-mode clear_sky
-python run_indices.py --tables
+python run_indices.py --use all --tables
+python run_indices.py --use all --tables --radiation-mode clear_sky
 ```
 
-The bundled analysis can be regenerated; results may vary slightly across dependency versions or if a different model is available. To untrack previously committed runtime inputs or generated outputs, use `git rm -r --cached --ignore-unmatch real_data/ outputs/` and commit the change along with the updated `.gitignore`. This leaves the actual local files intact. 
+The bundled analysis can be regenerated; results may vary slightly across dependency versions or if a different model is available. To untrack previously committed runtime inputs or generated outputs, use `git rm -r --cached --ignore-unmatch real_data/ outputs/` and commit the change along with the updated `.gitignore`. This leaves the actual local files intact.
