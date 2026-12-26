@@ -60,8 +60,11 @@ class Config:
     ahp_matrix_file: str = "src/solarsiteai/methodology/ahp_matrix.csv"
 
     # ---- Stage 3: Candidate areas and ranking
-    candidate_top_fraction: float = 0.10   # scenario choice: candidate areas = best 10% of eligible land
-    min_candidate_mwp: float = 50.0        # smallest block worth treating as utility-scale (design choice)
+    candidate_top_fraction: float = 0.45   # seed sites with the top 45% of Stage 2 eligible land
+    candidate_growth_fraction: float = 0.55 # allow adjacent cells from the top 55%; never cross hard exclusions
+    candidate_growth_steps: int = 1        # edge-connected raster steps; 0 disables expansion
+    min_candidate_mwp: float = 200.0       # minimum capacity for the larger-site screening scenario
+    candidate_display_top: int = 15        # number of statewide ranked sites shown on maps (CSV retains all)
     rank_suitability_weight: float = 0.50  # weight of suitability score in combined candidate ranking
     rank_energy_weight: float = 0.50       # weight of annual energy potential in combined candidate ranking
 

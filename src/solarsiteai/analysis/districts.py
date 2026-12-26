@@ -82,3 +82,33 @@ def district_summary(geojson_path, cfg, layers, allowed, energy_cell, cand, scor
     if unassigned:
         print(f"Note: {unassigned} cells inside the state matched no district polygon (boundary mismatch at 1 km).")
     return table
+
+
+
+def candidate_districts(cand, table, grid, names):
+    """Assign each candidate once, to the district covering most of its mapped cells.
+
+    Ties use the lowest rasterized district ID. Fully unmapped sites have no
+    primary district. Assignment is for regional shortlisting only; the site
+    area, energy and statewide rank are unchanged.
+    """
+    if cand.shape != grid.shape:
+        raise ValueError("Candidate and district grids must have the same shape.")
+    result = table.copy()
+    primary = []
+    for cid in result["id"]:
+        ids = grid[cand == cid]
+        ids = ids[(ids > 0) & (ids <= len(names))]
+        primary.append(names[int(np.bincount(ids).argmax()) - 1] if ids.size else None)
+    result["primary_district"] = primary
+    return result
+
+
+def best_by_district(table):
+    """Select one site per district and number the shortlist, retaining statewide ranks."""
+    shortlist = (table.dropna(subset=["primary_district"])
+                 .sort_values("combined_rank")
+                 .drop_duplicates(subset=["primary_district"], keep="first")
+                 .reset_index(drop=True))
+    shortlist["district_shortlist_rank"] = np.arange(1, len(shortlist) + 1)
+    return shortlist

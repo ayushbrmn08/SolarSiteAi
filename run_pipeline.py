@@ -92,7 +92,8 @@ def run_energy(cfg, layers, usable_mask, area_summary, reference):
             print(f"Mean correction ratio over usable land: {ratio[usable_mask].mean():.3f}")
     energy_all = np.where(inside, phys * ratio, np.nan)
     energy_cell = np.where(usable_mask, phys * ratio, 0.0)
-    stats = E.energy_statistics(energy_cell, usable_mask, cfg, area_summary=area_summary, radiation=radiation)
+    stats = E.energy_statistics(energy_cell, usable_mask, cfg, area_summary=area_summary, radiation=radiation,
+                                temp_c=layers["temp"], physics_energy=phys, correction_ratio=ratio)
     print("\n[Stage 1] Solar energy potential (usable land: A = A_total - A_exclusion)\n",
           stats.round(3).to_string(index=False))
     return energy_all, energy_cell, ratio, stats, comparison, validation
@@ -124,7 +125,7 @@ def run_suitability(cfg, layers, usable_mask):
     one_at_a_time, summary, freq = sensitivity.sensitivity_analysis(
         layers, eligible, weights, cfg.candidate_top_fraction, seed=cfg.seed, cfg=cfg
     )
-    print(f"Sensitivity of the best {cfg.candidate_top_fraction:.0%} of eligible land to the weights "
+    print(f"Sensitivity of the top {cfg.candidate_top_fraction:.0%} suitability seeds to the weights "
           f"(Jaccard overlap, 1 = identical): mean {summary['mean_jaccard']:.2f}, "
           f"minimum {summary['min_jaccard']:.2f} over {summary['random_weight_runs']} random weight sets")
     stability = np.zeros(eligible.shape)
@@ -134,6 +135,8 @@ def run_suitability(cfg, layers, usable_mask):
 
 def main(tables=False, ml_suitability=False, ml_ranking=False, radiation_mode=None):
     cfg = Config()
+    if not isinstance(cfg.candidate_display_top, int) or cfg.candidate_display_top < 1:
+        raise ValueError("candidate_display_top must be a positive integer.")
     if radiation_mode is not None:
         cfg.radiation_mode = radiation_mode
     # Preserve default all-sky result files when experimenting with clear-sky correction.
@@ -191,13 +194,19 @@ def main(tables=False, ml_suitability=False, ml_ranking=False, radiation_mode=No
     else:
         print("\n[Stage 3] No candidate areas met the minimum size requirement after threshold filtering.")
 
+    selection = C.selection_summary(pct, eligible, cand, cfg)
+    print("\n[Stage 3] Candidate selection area reconciliation\n", selection.round(2).to_string(index=False))
+
     # ---- Accounting & uncertainty
     breakdown = accounting.exclusion_breakdown(layers, cfg, usable_mask)
     cutoff_breakdown = accounting.suitability_cutoff_breakdown(layers, usable_mask, eligible, cfg)
+    cutoff_impact = accounting.cutoff_impact(layers, cfg, usable_mask, eligible,
+                                             dict(zip(weights["criterion"], weights["weight"])))
     waterfall = accounting.eligibility_waterfall(layers, cfg)
     changes = E.energy_parameter_changes(layers, usable_mask, cfg)
     scenarios = E.energy_scenarios(layers, usable_mask, cfg, cand > 0, ratio, eligible=eligible)
     print("\nStage 2 suitability cutoff breakdown\n", cutoff_breakdown.round(1).to_string(index=False))
+    print("\nCutoff impact on the unfiltered weighted top land (diagnostic only)\n", cutoff_impact.round(3).to_string(index=False))
     print("\nEligible land reconciliation\n", waterfall.round(0).to_string(index=False))
     print("\nEnergy scenarios (documented parameter ranges)\n", scenarios.round(1).to_string(index=False))
 
@@ -212,7 +221,7 @@ def main(tables=False, ml_suitability=False, ml_ranking=False, radiation_mode=No
         print("\nCloud and effective radiation diagnostics\n", cloud_table.round(3).to_string(index=False))
 
     # ---- Maps (always saved to outputs/maps/)
-    ctx = plotting.make_context(cfg, layers, eligible)
+    ctx = plotting.make_context(cfg, layers, eligible, usable=usable_mask)
     plotting.save_effective_radiation_map(out_map("effective_radiation_map.png"), ctx, radiation.effective)
     if frequency is not None:
         plotting.save_cloud_frequency_map(out_map("cloud_frequency_map.png"), ctx, frequency)
@@ -222,9 +231,21 @@ def main(tables=False, ml_suitability=False, ml_ranking=False, radiation_mode=No
     plotting.save_suitability_map(out_map("suitability_map.png"), ctx, pct)
     plotting.save_energy_map(out_map("energy_map.png"), ctx, np.where(usable_mask, energy_cell, np.nan))
     plotting.save_criteria_maps(out_map("criteria_maps.png"), ctx, weights)
+    # District shortlist is a separate reporting view, not a change to statewide ranks.
+    geojson = os.path.join(cfg.data_dir, "districts.geojson")
+    district_best = None
+    if os.path.exists(geojson):
+        ids, names = (ctx.district_ids, ctx.district_names) if ctx.district_ids is not None else districts.district_grid(
+            geojson, cfg, layers["inside"] >= 0.5)
+        table = districts.candidate_districts(cand, table, ids, names)
+        district_best = districts.best_by_district(table)
+
     if len(table) > 0:
-        plotting.save_decision_map(out_map("decision_map.png"), ctx, cand, table)
-        plotting.save_ranked_map(out_map("ranked_top10_map.png"), ctx, cand, table)
+        top = cfg.candidate_display_top
+        plotting.save_decision_map(out_map("decision_map.png"), ctx, cand, table, top=top)
+        plotting.save_ranked_map(out_map(f"ranked_top{top}_map.png"), ctx, cand, table, top=top)
+    if district_best is not None and len(district_best):
+        plotting.save_district_candidates_map(out_map("district_best_candidates_map.png"), ctx, cand, district_best)
 
     if tables:
         weights.to_csv(out_tbl("suitability_weights.csv"), index=False)
@@ -235,14 +256,17 @@ def main(tables=False, ml_suitability=False, ml_ranking=False, radiation_mode=No
         scenarios.to_csv(out_tbl("energy_scenarios.csv"), index=False)
         breakdown.to_csv(out_tbl("exclusion_breakdown.csv"), index=False)
         cutoff_breakdown.to_csv(out_tbl("suitability_cutoff_breakdown.csv"), index=False)
+        cutoff_impact.to_csv(out_tbl("cutoff_impact.csv"), index=False)
         waterfall.to_csv(out_tbl("eligible_land_reconciliation.csv"), index=False)
         table.to_csv(out_tbl("candidate_areas.csv"), index=False)
+        selection.to_csv(out_tbl("candidate_selection.csv"), index=False)
+        if district_best is not None:
+            district_best.to_csv(out_tbl("district_best_candidates.csv"), index=False)
         if comparison is not None:
             comparison.to_csv(out_tbl("energy_model_comparison.csv"))
         plotting.save_exclusion_chart(out_rep("exclusion_chart.png"), breakdown, waterfall)
         if validation:
             plotting.save_energy_validation(out_rep("energy_validation.png"), ctx, **validation)
-        geojson = os.path.join(cfg.data_dir, "districts.geojson")
         if os.path.exists(geojson):
             summary = districts.district_summary(geojson, cfg, layers, eligible, energy_cell, cand, score)
             summary.to_csv(out_tbl("district_summary.csv"), index=False)

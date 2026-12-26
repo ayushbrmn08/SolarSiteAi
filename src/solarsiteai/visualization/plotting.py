@@ -14,6 +14,7 @@ from solarsiteai.core import data
 from solarsiteai.analysis import districts
 
 GREY, ELIGIBLE = "#d9d9d9", "#e7f1dc"
+CUTOFF_FAILED = "#9467bd"
 
 
 def _visible(name, start=0.18):
@@ -21,11 +22,18 @@ def _visible(name, start=0.18):
     return ListedColormap(plt.get_cmap(name)(np.linspace(start, 1, 256)))
 
 
-def make_context(cfg, layers, allowed):
+def make_context(cfg, layers, allowed, usable=None):
     """Everything the maps need about the grid."""
     import os
     left, bottom, right, top = cfg.extent
     inside = layers["inside"] >= 0.5
+    allowed = np.asarray(allowed, dtype=bool)
+    # Index maps still use a single eligibility mask. Main decision maps
+    # additionally carry the actual, independent Stage 1 usable mask.
+    stage_masks = usable is not None
+    usable = allowed if usable is None else np.asarray(usable, dtype=bool)
+    if usable.shape != inside.shape or allowed.shape != inside.shape or np.any(allowed & ~usable) or np.any(usable & ~inside):
+        raise ValueError("Map masks must be nested: eligible within usable within study area.")
     ids, names, centres = None, [], {}
     path = os.path.join(cfg.data_dir, "districts.geojson")
     if cfg.show_districts and os.path.exists(path):
@@ -34,7 +42,8 @@ def make_context(cfg, layers, allowed):
             rr, cc = np.nonzero((ids == k) & inside)
             if len(rr) > 0 and len(rr) >= 0.5 * (ids == k).sum():     # keep districts that lie mostly inside the state
                 centres[k] = (left + (cc.mean() + 0.5) * cfg.cell_size_m, top - (rr.mean() + 0.5) * cfg.cell_size_m)
-    return SimpleNamespace(cfg=cfg, layers=layers, allowed=allowed, inside=inside, extent=(left, right, bottom, top),
+    return SimpleNamespace(cfg=cfg, layers=layers, allowed=allowed, usable=usable, stage_masks=stage_masks,
+                           inside=inside, extent=(left, right, bottom, top),
                            district_ids=ids, district_names=names, district_centres=centres)
 
 
@@ -70,11 +79,22 @@ def _district_handle(ctx):
     return [Line2D([0], [0], color="#3a3a3a", lw=0.8, label="District boundary")] if ctx.district_ids is not None else []
 
 
-def _base(ax, ctx, show_eligible=True, labels=True, blank_excluded=False):
+def _exclusion_handles(ctx, show_cutoffs=True):
+    if not ctx.stage_masks:
+        return [Patch(color=GREY, label="Excluded land")]
+    handles = [Patch(color=GREY, label="Stage 1 excluded land")]
+    if show_cutoffs:
+        handles.append(Patch(color=CUTOFF_FAILED, label="Stage 2 cutoff failures"))
+    return handles
+
+
+def _base(ax, ctx, show_eligible=True, labels=True, blank_excluded=False, show_cutoffs=True):
     """State outline, district boundaries, excluded land (grey) and optionally eligible land (pale green)."""
     ext = ctx.extent
     if not blank_excluded:
-        ax.imshow(np.where(ctx.inside & ~ctx.allowed, 1.0, np.nan), cmap=ListedColormap([GREY]), extent=ext, interpolation="nearest")
+        ax.imshow(np.where(ctx.inside & ~ctx.usable, 1.0, np.nan), cmap=ListedColormap([GREY]), extent=ext, interpolation="nearest")
+        if show_cutoffs and ctx.stage_masks:
+            ax.imshow(np.where(ctx.usable & ~ctx.allowed, 1.0, np.nan), cmap=ListedColormap([CUTOFF_FAILED]), extent=ext, interpolation="nearest")
     if show_eligible:
         ax.imshow(np.where(ctx.allowed, 1.0, np.nan), cmap=ListedColormap([ELIGIBLE]), extent=ext, interpolation="nearest")
     ax.contour(ctx.inside.astype(float), levels=[0.5], colors="black", linewidths=0.8, extent=ext, origin="upper")
@@ -139,13 +159,13 @@ def save_cloud_loss_map(path, ctx, loss):
 
 
 def save_suitability_map(path, ctx, pct_eligible):
-    """Final AHP suitability map strictly over eligible cells (excluded locations shown in neutral grey)."""
+    """Final suitability over eligible cells, with different colours for both exclusion stages."""
     fig, ax = plt.subplots(figsize=(10, 8))
     _base(ax, ctx, show_eligible=False, blank_excluded=False)
     im = ax.imshow(np.where(ctx.inside & ctx.allowed, pct_eligible, np.nan), cmap="YlGn", vmin=0, vmax=1,
                    extent=ctx.extent, interpolation="nearest")
     fig.colorbar(im, ax=ax, fraction=0.035, pad=0.02).set_label(SCORE_LABEL)
-    handles = [Patch(color=GREY, label="Excluded / cutoff-filtered land")] + _infrastructure(ax, ctx, 0.5) + _district_handle(ctx)
+    handles = _exclusion_handles(ctx) + _infrastructure(ax, ctx, 0.5) + _district_handle(ctx)
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.04), ncol=3, fontsize=8, frameon=False)
     ax.set_title("Solar suitability map (eligible locations only)", fontsize=13, fontweight="bold")
     fig.tight_layout(); fig.savefig(path, dpi=200, bbox_inches="tight"); plt.close(fig)
@@ -153,17 +173,17 @@ def save_suitability_map(path, ctx, pct_eligible):
 
 def save_energy_map(path, ctx, energy_usable):
     """Annual PV energy potential over usable land (GWh per cell per year); excluded land shown in grey."""
-    valid = ctx.inside & np.isfinite(energy_usable)
+    valid = ctx.inside & ctx.usable & np.isfinite(energy_usable)
     vals = energy_usable[valid] / 1e6
     lo, hi = np.percentile(vals, [1, 99.5]) if vals.size > 0 else (0.0, 1.0)
     if hi <= lo:
         hi = lo + 1e-6
     fig, ax = plt.subplots(figsize=(10, 8))
-    _base(ax, ctx, show_eligible=False, blank_excluded=False)
+    _base(ax, ctx, show_eligible=False, blank_excluded=False, show_cutoffs=False)
     im = ax.imshow(np.where(valid, energy_usable / 1e6, np.nan), cmap="YlOrRd", vmin=lo, vmax=hi,
                    extent=ctx.extent, interpolation="nearest")
     fig.colorbar(im, ax=ax, fraction=0.035, pad=0.02).set_label("Annual PV energy on usable land (GWh per cell per year)")
-    handles = [Patch(color=GREY, label="Excluded land")] + _infrastructure(ax, ctx, 0.5) + _district_handle(ctx)
+    handles = _exclusion_handles(ctx, show_cutoffs=False) + _infrastructure(ax, ctx, 0.5) + _district_handle(ctx)
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.04), ncol=3, fontsize=8, frameon=False)
     ax.set_title("Annual solar energy potential over usable land", fontsize=13, fontweight="bold")
     fig.tight_layout(); fig.savefig(path, dpi=200, bbox_inches="tight"); plt.close(fig)
@@ -195,10 +215,13 @@ def save_criteria_maps(path, ctx, weights):
     fig.tight_layout(); fig.savefig(path, dpi=160); plt.close(fig)
 
 
-def save_decision_map(path, ctx, cand, table, top=10):
+def save_decision_map(path, ctx, cand, table, top=15):
     """Candidate areas on the state map, the top areas numbered, with a table of the top areas."""
     cfg, layers = ctx.cfg, ctx.layers
-    fig = plt.figure(figsize=(15, 8))
+    top = min(top, len(table))
+    if not top:
+        return
+    fig = plt.figure(figsize=(16, max(8, (top + 1) * 0.35 + 2)))
     ax = fig.add_axes([0.04, 0.06, 0.58, 0.88])
     _base(ax, ctx)
     ext = ctx.extent
@@ -208,32 +231,33 @@ def save_decision_map(path, ctx, cand, table, top=10):
         ax.imshow(np.where(ctx.inside & (layers[key] == 0), 1.0, np.nan), cmap=ListedColormap([color]), alpha=0.45,
                   extent=ext, interpolation="nearest")
     lat, lon = data.cells_to_lonlat(table["centroid_row"].head(top), table["centroid_col"].head(top), cfg)
-    for rank, row in table.head(top).iterrows():
-        x = ext[0] + (row.centroid_col + 0.5) * cfg.cell_size_m
-        y = ext[3] - (row.centroid_row + 0.5) * cfg.cell_size_m
-        rnum = int(row.combined_rank) if hasattr(row, "combined_rank") else (rank + 1)
-        ax.text(x, y, str(rnum), ha="center", va="center", fontsize=8, fontweight="bold", color="white",
-                bbox=dict(boxstyle="circle,pad=0.2", fc="#1F3864", ec="white", lw=1.2), zorder=5)
-    ax.legend(handles=[Patch(color="#e8590c", label="Candidate areas (best 10% of eligible land)"),
-                       Patch(color=ELIGIBLE, label="Other eligible land"), Patch(color=GREY, label="Excluded land"),
+    topt = table.head(top)
+    points = [(ext[0] + (r.centroid_col + 0.5) * cfg.cell_size_m,
+               ext[3] - (r.centroid_row + 0.5) * cfg.cell_size_m) for r in topt.itertuples()]
+    _number_labels(ax, topt, points, 0.035 * (ext[1] - ext[0]))
+    ax.legend(handles=[Patch(color="#e8590c", label="Candidate areas (after grouping and size filter)"),
+                       Patch(color=ELIGIBLE, label="Other eligible land")] + _exclusion_handles(ctx) + [
                        Patch(color="#1c4fd8", alpha=0.6, label="Power grid (cells with a line / substation)"),
                        Patch(color=ROAD_COLOR, alpha=0.6, label="Main roads")] + _district_handle(ctx), loc="lower left", fontsize=8, frameon=True)
     ax.set_title("Solar decision map: top candidate areas (combined suitability & energy rank)", fontsize=12.5, fontweight="bold")
 
-    tx = fig.add_axes([0.64, 0.06, 0.35, 0.88]); tx.axis("off")
+    tx = fig.add_axes([0.63, 0.20, 0.36, 0.70]); tx.axis("off")
     tx.set_title(f"Top {top} candidate areas (combined rank)", fontsize=11, fontweight="bold")
     rows = [[str(int(r.combined_rank) if hasattr(r, "combined_rank") else (i + 1)), f"{r.area_ha:,.0f}",
              f"{r.annual_energy_GWh:,.0f}", f"{r.mean_suitability_score:.2f}", f"{r.mean_dist_grid_km:.1f}",
              f"{la:.2f}, {lo:.2f}"] for (i, r), la, lo in zip(table.head(top).iterrows(), lat, lon)]
     tb = tx.table(cellText=rows, colLabels=["Rank", "Area (ha)", "GWh/yr", "Score", "Grid km", "Lat, Lon"], loc="upper center",
-                  cellLoc="center", colWidths=[0.09, 0.16, 0.15, 0.12, 0.14, 0.30])
-    tb.auto_set_font_size(False); tb.set_fontsize(9); tb.scale(1, 1.6)
+                  cellLoc="center", colWidths=[0.09, 0.16, 0.15, 0.12, 0.14, 0.30],
+                  bbox=[0, 1-min(1, (top+1)*0.31/(fig.get_figheight()*0.70)), 1, min(1, (top+1)*0.31/(fig.get_figheight()*0.70))])
+    tb.auto_set_font_size(False); tb.set_fontsize(9)
     for (r, c), cell in tb.get_celld().items():
         if r == 0:
             cell.set_facecolor("#1F3864"); cell.set_text_props(color="white", fontweight="bold")
-    tx.text(0.0, 0.18, "Energy is the theoretical yield if the whole area is built (physics-based,\n"
-                       "corrected by ML when a PV reference is available). Grid km and road km\nare the mean distance of the area's cells to the nearest feature.",
-            fontsize=8, va="top", transform=tx.transAxes)
+    fig.text(0.63, 0.17, f"Seeds: top {cfg.candidate_top_fraction:.0%} of eligible land. "
+             + (f"Growth: top {cfg.candidate_growth_fraction:.0%}, {cfg.candidate_growth_steps} step(s).\n"
+                if cfg.candidate_growth_steps else "No spatial expansion.\n")
+             + f"Minimum capacity: {cfg.min_candidate_mwp:g} MWp. Theoretical full-build energy.\n"
+             "Grid distance is averaged over the site's cells.", fontsize=8, va="top")
     fig.savefig(path, dpi=180); plt.close(fig)
 
 
@@ -268,20 +292,24 @@ def _draw_candidates(ax, ctx, cand, topt, label_frac):
     return [(ext[0] + (r.centroid_col + 0.5) * cell, ext[3] - (r.centroid_row + 0.5) * cell) for r in topt.itertuples()]
 
 
-def _number_labels(ax, topt, pts, min_dist):
+def _number_labels(ax, topt, pts, min_dist, rank_column=None):
     for (x, y), (lx, ly), r in zip(pts, _place_labels(pts, min_dist), topt.itertuples()):
-        lbl = str(r.combined_rank) if hasattr(r, "combined_rank") else str(r.energy_rank)
+        lbl = (str(getattr(r, rank_column)) if rank_column else
+               str(r.combined_rank) if hasattr(r, "combined_rank") else str(r.energy_rank))
         ax.annotate(lbl, xy=(x, y), xytext=(lx, ly), ha="center", va="center", fontsize=9, fontweight="bold", color="white",
                     bbox=dict(boxstyle="circle,pad=0.25", fc="#1F3864", ec="white"),
-                    arrowprops=dict(arrowstyle="-", color="#1F3864", lw=1), zorder=6)
+                    arrowprops=dict(arrowstyle="-", color="#1F3864", lw=1), zorder=9)
 
 
-def save_ranked_map(path, ctx, cand, table, top=10):
+def save_ranked_map(path, ctx, cand, table, top=15):
     """Top candidate areas: state map with numbered outlines (combined rank), cluster zoom, and table."""
     cfg = ctx.cfg
     ext, cell = ctx.extent, cfg.cell_size_m
     topt = table.head(top)
-    fig = plt.figure(figsize=(17, 9))
+    top = len(topt)
+    if not top:
+        return
+    fig = plt.figure(figsize=(17, max(10, (top + 1) * 0.49 + 2)))
     ax = fig.add_axes([0.03, 0.06, 0.48, 0.86])
     pts = _draw_candidates(ax, ctx, cand, topt, 0.05)
     _number_labels(ax, topt, pts, 0.045 * (ext[1] - ext[0]))
@@ -298,7 +326,7 @@ def save_ranked_map(path, ctx, cand, table, top=10):
     x0, x1 = ext[0] + max(cc.min() - margin, 0) * cell, ext[0] + min(cc.max() + margin + 1, cfg.shape[1]) * cell
     y1, y0 = ext[3] - max(rr.min() - margin, 0) * cell, ext[3] - min(rr.max() + margin + 1, cfg.shape[0]) * cell
     ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, edgecolor="red", lw=1.6))
-    zx = fig.add_axes([0.55, 0.06, 0.43, 0.42])
+    zx = fig.add_axes([0.55, 0.06, 0.43, 0.37])
     zpts = _draw_candidates(zx, ctx, cand, topt, 0.07)
     zx.set_xlim(x0, x1); zx.set_ylim(y0, y1)
     _geo_ticks(zx, ctx)
@@ -306,24 +334,61 @@ def save_ranked_map(path, ctx, cand, table, top=10):
     _number_labels(zx, topt.iloc[[i for i, _ in inside_zoom]], [p for _, p in inside_zoom], 0.06 * (x1 - x0))
     zx.set_title(f"Zoom on the densest cluster ({len(inside_zoom)} of the top {top}; red box on the state map)", fontsize=10, fontweight="bold")
     ax.legend(handles=[Patch(color="#f4a261", label="Candidate areas"), Patch(facecolor="none", edgecolor="#1F3864", label=f"Top {top} (outlined, numbered)"),
-                       Patch(color=ELIGIBLE, label="Other eligible land"), Patch(color=GREY, label="Excluded land"),
+                       Patch(color=ELIGIBLE, label="Other eligible land")] + _exclusion_handles(ctx) + [
                        Patch(color="#1c4fd8", alpha=0.5, label="Power grid"), Patch(color=ROAD_COLOR, alpha=0.5, label="Main roads")] + _district_handle(ctx),
               loc="lower left", fontsize=8, frameon=True)
 
-    tx = fig.add_axes([0.53, 0.58, 0.46, 0.36]); tx.axis("off")
+    tx = fig.add_axes([0.53, 0.54, 0.46, 0.42]); tx.axis("off")
     rows = [[str(r.combined_rank if hasattr(r, "combined_rank") else r.energy_rank),
              f"{r.area_ha:,.0f}", f"{r.capacity_mwp:,.0f}", f"{r.annual_energy_GWh:,.0f}",
              str(r.energy_rank), f"{r.mean_suitability_score:.2f}", str(r.suitability_rank),
              f"{r.mean_dist_grid_km:.1f}", f"{r.mean_dist_road_km:.1f}"]
             for r in topt.itertuples()]
     heads = ["Rank", "Area\nha", "MWp", "GWh\n/yr", "Energy\nrank", "Score", "Suit.\nrank", "Grid\nkm", "Road\nkm"]
-    tb = tx.table(cellText=rows, colLabels=heads, loc="upper center", cellLoc="center")
-    tb.auto_set_font_size(False); tb.set_fontsize(8.0); tb.scale(1, 1.55)
+    height = min(1, (top + 1) * 0.26 / (fig.get_figheight() * 0.42))
+    tb = tx.table(cellText=rows, colLabels=heads, cellLoc="center", bbox=[0, 1-height, 1, height])
+    tb.auto_set_font_size(False); tb.set_fontsize(8.0)
     for (r, c), cell_ in tb.get_celld().items():
         if r == 0:
             cell_.set_facecolor("#1F3864"); cell_.set_text_props(color="white", fontweight="bold")
-    fig.text(0.53, 0.56, "Ranked by combined suitability & annual energy score (matching candidate_areas.csv). "
-             "'Energy rank' and 'Suit. rank' show the individual rankings for comparison.", fontsize=7.5, va="top")
+    fig.text(0.53, 0.515, "Combined statewide ranks match candidate_areas.csv.\n"
+             "Energy and suitability ranks are shown separately. All areas pass both hard filters.", fontsize=7.5, va="top")
+    fig.savefig(path, dpi=170); plt.close(fig)
+
+
+
+def save_district_candidates_map(path, ctx, cand, district_best):
+    """Best qualifying site per primary district, numbered by shortlist position."""
+    if district_best.empty:
+        return
+    fig = plt.figure(figsize=(17, max(9, (len(district_best) + 1) * 0.35 + 2)))
+    ax = fig.add_axes([0.035, 0.07, 0.55, 0.85])
+    pts = _draw_candidates(ax, ctx, cand, district_best, 0.05)
+    _number_labels(ax, district_best, pts, 0.035 * (ctx.extent[1] - ctx.extent[0]),
+                   rank_column="district_shortlist_rank")
+    ax.set_title("Best candidate in each represented district", fontsize=13, fontweight="bold")
+    ax.legend(handles=[Patch(color="#f4a261", label="Retained candidate areas"),
+                       Patch(facecolor="none", edgecolor="#1F3864", label="District best (shortlist number)"),
+                       Patch(color=ELIGIBLE, label="Other eligible land")] + _exclusion_handles(ctx) + [
+                       Patch(color=GRID_COLOR, alpha=0.5, label="Power grid"),
+                       Patch(color=ROAD_COLOR, alpha=0.5, label="Main roads")] + _district_handle(ctx),
+              loc="lower left", fontsize=8, frameon=True)
+    tx = fig.add_axes([0.60, 0.19, 0.39, 0.72])
+    tx.axis("off")
+    tx.set_title(f"{len(district_best)} represented districts", fontsize=12, fontweight="bold", pad=12)
+    rows = [[str(r.district_shortlist_rank), r.primary_district, str(r.combined_rank), f"{r.area_ha:,.0f}",
+             f"{r.capacity_mwp:,.0f}", f"{r.annual_energy_GWh:,.0f}"]
+            for r in district_best.itertuples()]
+    height = min(1, (len(rows) + 1) * 0.30 / (fig.get_figheight() * 0.72))
+    tb = tx.table(cellText=rows, colLabels=["No.", "Primary district", "State rank", "Area (ha)", "MWp", "GWh/yr"],
+                  colWidths=[0.10, 0.30, 0.15, 0.16, 0.13, 0.16], cellLoc="center", bbox=[0, 1-height, 1, height])
+    tb.auto_set_font_size(False); tb.set_fontsize(9)
+    for (r, _), cell_ in tb.get_celld().items():
+        if r == 0:
+            cell_.set_facecolor("#1F3864"); cell_.set_text_props(color="white", fontweight="bold")
+    fig.text(0.60, 0.16, "Each site is assigned to the district containing the most mapped site cells.\n"
+             "Cross-boundary sites are counted once. Districts without qualifying sites are omitted.\n"
+             "Map numbers are shortlist positions; State rank is the original statewide rank.", fontsize=8, va="top")
     fig.savefig(path, dpi=170); plt.close(fig)
 
 
