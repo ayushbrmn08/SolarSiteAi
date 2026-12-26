@@ -22,9 +22,13 @@ SolarSiteAI implements a three-stage sequential pipeline that separates physical
 3. **Optional ML1 Refinement (`src/solarsiteai/ml/ml_branch.py`):**
    Operates strictly inside eligible cells (`--ml-suitability`) and never re-introduces excluded locations.
 
+The cutoff-impact audit compares the top fraction of scoreable Stage 1 usable land without Stage 2 thresholds against the actual Stage 2 mask, using the same weights and normalizing over the baseline population. Per-rule overlaps are not additive. Counterfactual scores are diagnostic only and never enter Stage 3.
+
 ## Stage 3 — Candidate Generation and Ranking
 
 1. **Contiguous Grouping (`src/solarsiteai/core/candidates.py`):**
-   Connected patches of the top `10%` of eligible land meeting `min_candidate_mwp = 50.0 MWp` are extracted.
+   Start with eligible cells in the top `45%` of suitability percentiles. Expand by one four-neighbour step, admitting only Stage 2 eligible cells in the top `55%`; connect and label the union with the same edge connectivity. Drop groups below `min_candidate_mwp = 200.0 MWp` (at least four full cells at 1 km). Expansion must not cross hard exclusions or low-ranked land; candidate area is the union of the actual retained cells, not a filled buffer or hull. `candidate_selection.csv` reconciles seed, expanded, removed, and retained areas. Set `candidate_growth_steps = 0` to disable expansion.
 2. **Multi-Metric Ranking:**
-   Sites are ranked by `combined_rank` (suitability + energy), `energy_rank`, and `suitability_rank`, with optional ML2 ranking (`--ml-ranking`).
+   Sites are ranked by `combined_rank` (suitability + energy), `energy_rank`, and `suitability_rank`, with optional ML2 ranking (`--ml-ranking`). The top 15 statewide map uses combined rank; district-best reporting selects the highest-ranked site per primary district and assigns consecutive shortlist positions while retaining statewide ranks. Cross-district sites are assigned by largest mapped cell overlap.
+
+The suitability and candidate maps differentiate Stage 1 exclusions and Stage 2 cutoff failures. The energy map remains scoped to Stage 1 usable land. The energy statistics report the effective radiation, temperature factor and calibration contribution actually applied to that usable region.

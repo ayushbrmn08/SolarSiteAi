@@ -12,7 +12,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from config import Config
-from solarsiteai.core import data, energy as E
+from solarsiteai.core import cloud, data, energy as E
 
 
 def run_energy_tests():
@@ -55,6 +55,23 @@ def run_energy_tests():
     metrics = set(stats["Metric"])
     assert "Usable land area (A = A_total - A_exclusion)" in metrics
     assert "Performance ratio (PR)" in metrics
+
+    # Report actual cellwise applied energy terms in both radiation modes.
+    from dataclasses import replace
+    explicit = replace(cfg, radiation_mode="clear_sky")
+    rad = cloud.resolve_radiation({"ghi": ghi, "ghi_clear_sky": ghi * 1.25,
+                                   "cloud_factor": np.full_like(ghi, 0.8)}, explicit)
+    usable = summary["usable_mask"]
+    ratio = np.where(usable, 1.1, 10.0)
+    phys = E.annual_energy_kwh(rad.effective, temp, explicit, cloud_factor=1.0)
+    final = np.where(usable, phys * ratio, 0.0)
+    detail = E.energy_statistics(final, usable, explicit, radiation=rad, temp_c=temp,
+                                 physics_energy=phys, correction_ratio=ratio).set_index("Metric")["Value"]
+    assert np.isclose(detail["Mean effective annual radiation (H)"], 1900.0)
+    assert np.isclose(detail["Mean thermal efficiency factor"], 1 + cfg.temp_coeff * (expected_t - 25))
+    assert np.isclose(detail["Mean applied energy calibration ratio"], 1.1)
+    assert np.isclose(detail["Physics-only annual energy over usable land"], phys[usable].sum() / 1e6)
+    assert np.isclose(detail["Annual energy change from calibration"], (final[usable] - phys[usable]).sum() / 1e6)
 
     # 5. Regression test: energy_scenarios must separately compute usable, eligible, and candidate GWh
     usable_m = summary["usable_mask"]

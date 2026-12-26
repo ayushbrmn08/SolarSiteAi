@@ -94,6 +94,37 @@ def run_all_tests():
     b2 = accounting.suitability_cutoff_breakdown(layers, usable, eligible, cfg)
     assert len(b1) > 2 and len(b2) > 2
 
+    # The counterfactual must detect the deliberately high-scoring NDVI failure
+    # without modifying the production masks or suitability scores.
+    impact = accounting.cutoff_impact(layers, cfg, usable, eligible, weights).set_index("check")
+    assert impact.loc["Top baseline cells rejected by any Stage 2 cutoff", "cells"] >= 1
+    assert impact.loc["Top baseline cells failing: Forest / vegetation NDVI > 0.65", "cells"] >= 1
+    assert np.isnan(score[10, 10]) and not eligible[10, 10]
+    no_cutoffs = Config(shape=cfg.shape, max_ndvi=None, max_dist_road_km=None)
+    eligible_all, _ = S.apply_suitability_cutoffs(layers, usable, no_cutoffs)
+    unchanged = accounting.cutoff_impact(layers, no_cutoffs, usable, eligible_all, weights).set_index("check")
+    assert unchanged.loc["Top baseline cells rejected by any Stage 2 cutoff", "cells"] == 0
+
+    # Map scope: Stage 1 excluded and Stage 2 filtered cells are disjoint.
+    # Energy maps use Stage 1 only, so Stage 2 failures retain energy.
+    from dataclasses import replace
+    from unittest.mock import patch
+    from solarsiteai.visualization import plotting
+    map_cfg = replace(cfg, extent=(0, 0, 20000, 20000), show_districts=False)
+    ctx = plotting.make_context(map_cfg, layers, eligible, usable=usable)
+    with patch.object(plotting, "_geo_ticks"):
+        fig, ax = plotting.plt.subplots()
+        plotting._base(ax, ctx, show_eligible=False)
+        mask1, mask2 = [~np.ma.getmaskarray(im.get_array()) for im in ax.images]
+        assert np.array_equal(mask1, ctx.inside & ~usable)
+        assert np.array_equal(mask2, usable & ~eligible)
+        plotting.plt.close(fig)
+        fig, ax = plotting.plt.subplots()
+        plotting._base(ax, ctx, show_eligible=False, show_cutoffs=False)
+        assert len(ax.images) == 1
+        assert np.array_equal(~np.ma.getmaskarray(ax.images[0].get_array()), ctx.inside & ~usable)
+        plotting.plt.close(fig)
+
     # Optional ML1
     ref_score, _, ml1_info = ml_branch.refine_suitability_ml(layers, score, eligible, cfg)
     assert np.isnan(ref_score[10, 10]) and np.isnan(ref_score[0, 0])

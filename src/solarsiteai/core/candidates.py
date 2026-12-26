@@ -8,7 +8,7 @@ Candidates are ranked using both their AHP suitability scores and annual energy 
 """
 import numpy as np
 import pandas as pd
-from scipy.ndimage import label
+from scipy.ndimage import binary_dilation, label
 
 from solarsiteai.core import cloud, energy as E
 
@@ -20,13 +20,63 @@ def _minmax(series):
     return (series - lo) / (hi - lo)
 
 
-def extract_candidates(score, pct, eligible, energy_cell, cfg, layers, stability=None):
-    """Candidate areas = connected patches of the best `candidate_top_fraction` of eligible land."""
+def candidate_masks(pct, eligible, cfg):
+    """Select high-ranked seeds, then grow only through adjacent eligible cells.
+
+    Four-neighbour connectivity is used for both growth and grouping. A cell
+    below the growth percentile or outside Stage 2 eligibility cannot bridge
+    sites. Zero growth steps reproduces the original seed-only grouping.
+    """
+    fraction = cfg.candidate_top_fraction
+    growth_fraction = cfg.candidate_growth_fraction
+    steps = cfg.candidate_growth_steps
+    if not np.isfinite(fraction) or not 0 < fraction <= 1:
+        raise ValueError("candidate_top_fraction must be in (0, 1].")
+    if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 0:
+        raise ValueError("candidate_growth_steps must be a non-negative integer.")
+    if steps and (not np.isfinite(growth_fraction) or not fraction <= growth_fraction <= 1):
+        raise ValueError("candidate_growth_fraction must be between candidate_top_fraction and 1 when growth is enabled.")
     eligible_b = np.asarray(eligible, dtype=bool)
-    cell_ha = cfg.cell_size_m ** 2 / 1e4
-    min_cells = max(1, int(np.ceil(cfg.min_candidate_mwp * cfg.land_use_ha_per_mwp / cell_ha)))
     pct_safe = np.where(np.isfinite(pct), pct, -1.0)
-    mask = eligible_b & (pct_safe >= 1.0 - cfg.candidate_top_fraction)
+    seeds = eligible_b & (pct_safe >= 1.0 - fraction)
+    selected = seeds.copy()
+    if steps:
+        growable = eligible_b & (pct_safe >= 1.0 - growth_fraction)
+        for _ in range(steps):
+            expanded = selected | (binary_dilation(selected) & growable)
+            if np.array_equal(expanded, selected):
+                break
+            selected = expanded
+    return seeds, selected
+
+
+def selection_summary(pct, eligible, cand, cfg):
+    """Reconcile seeds, added cells, and actual retained candidate area."""
+    seeds, selected = candidate_masks(pct, eligible, cfg)
+    retained = np.asarray(cand) > 0
+    n_eligible = int(np.count_nonzero(eligible))
+    cell_km2 = cfg.cell_size_m ** 2 / 1e6
+    rows = []
+    for stage, mask in (
+        ("Stage 2 eligible", eligible), ("Suitability seeds", seeds),
+        ("Added by constrained expansion", selected & ~seeds),
+        ("Before minimum capacity filter", selected),
+        ("Removed by minimum capacity filter", selected & ~retained),
+        ("Retained candidate area", retained),
+    ):
+        n = int(np.count_nonzero(mask))
+        rows.append(dict(stage=stage, cells=n, area_km2=n * cell_km2,
+                         pct_of_eligible=100 * n / n_eligible if n_eligible else 0.0))
+    return pd.DataFrame(rows)
+
+
+def extract_candidates(score, pct, eligible, energy_cell, cfg, layers, stability=None):
+    """Group selected eligible cells and retain sites meeting minimum capacity."""
+    cell_ha = cfg.cell_size_m ** 2 / 1e4
+    if not np.isfinite(cfg.min_candidate_mwp) or cfg.min_candidate_mwp < 0:
+        raise ValueError("min_candidate_mwp must be finite and non-negative.")
+    min_cells = max(1, int(np.ceil(cfg.min_candidate_mwp * cfg.land_use_ha_per_mwp / cell_ha)))
+    _, mask = candidate_masks(pct, eligible, cfg)
     lab, n = label(mask)
     kwp_per_cell = E.installed_capacity_kwp(cfg)
     H = cloud.effective_radiation(layers, cfg)

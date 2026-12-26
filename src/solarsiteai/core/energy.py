@@ -64,7 +64,8 @@ def annual_energy_kwh(ghi, temp_c, cfg, cloud_factor=None):
     return installed_capacity_kwp(cfg) * specific_yield_kwh_per_kwp(ghi, temp_c, cfg, cloud_factor=cloud_factor)
 
 
-def energy_statistics(energy_cell, usable, cfg, area_summary=None, radiation=None):
+def energy_statistics(energy_cell, usable, cfg, area_summary=None, radiation=None,
+                      temp_c=None, physics_energy=None, correction_ratio=None):
     """Summary of annual energy over usable cells. One unit convention: GWh per year (a cell is a fully built cell)."""
     vals = energy_cell[usable] / 1e6
     if vals.size == 0:
@@ -98,6 +99,26 @@ def energy_statistics(energy_cell, usable, cfg, area_summary=None, radiation=Non
         ("10th percentile energy per cell", np.percentile(vals, 10), "GWh/year", "10% of usable cells are below this"),
         ("90th percentile energy per cell", np.percentile(vals, 90), "GWh/year", "90% of usable cells are below this"),
     ]
+    # Report the actual inputs and applied calibration, not a product of averages.
+    if radiation is not None:
+        rows.append(("Mean effective annual radiation (H)", float(np.mean(radiation.effective[usable])),
+                     "kWh/m2/year", f"Mean over usable land in {radiation.mode} mode"))
+    if temp_c is not None:
+        t_cell = cell_temperature(np.asarray(temp_c)[usable], cfg)
+        thermal = 1.0 + cfg.temp_coeff * (t_cell - 25.0)
+        rows += [
+            ("Mean estimated PV cell temperature", float(t_cell.mean()), "deg C", "NOCT model over usable cells"),
+            ("Mean thermal efficiency factor", float(thermal.mean()), "factor", "1 + beta * (T_cell - 25); separate from PR"),
+        ]
+    if physics_energy is not None:
+        phys_total = float(np.asarray(physics_energy)[usable].sum() / 1e6)
+        rows += [
+            ("Physics-only annual energy over usable land", phys_total, "GWh/year", "Before any PVGIS-reference calibration"),
+            ("Annual energy change from calibration", float(vals.sum() - phys_total), "GWh/year", "Final minus physics-only energy"),
+        ]
+    if correction_ratio is not None:
+        rows.append(("Mean applied energy calibration ratio", float(np.broadcast_to(correction_ratio, usable.shape)[usable].mean()),
+                     "factor", "Mean cellwise applied ratio; 1 if physics-only, otherwise constant or ML calibration"))
     return pd.DataFrame(rows, columns=["Metric", "Value", "Unit", "Description"])
 
 

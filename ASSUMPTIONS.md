@@ -64,8 +64,11 @@ Any failed enabled cutoff disqualifies a cell before the AHP overlay. Disabling 
 |---|---|---|
 | `weighting` | AHP | M1 supports pairwise comparison and consistency assessment; entropy weighting is an alternative in the implementation. |
 | AHP matrix | `src/solarsiteai/methodology/ahp_matrix.csv` | Provisional project judgments, not sourced individual comparisons or surveyed expert responses. CR = 0.023 is computed internal consistency, not expert agreement or external validity. |
-| `candidate_top_fraction` | 0.10 | Scenario choice: top suitability decile of eligible cells. |
-| `min_candidate_mwp` | 50 MWp | Project minimum block capacity; about 90 ha at the chosen land-use density. Not a regulatory definition of utility-scale solar. |
+| `candidate_top_fraction` | 0.45 | Scenario choice: seed the top 45% of Stage 2 eligible cells by suitability percentile. |
+| `candidate_growth_fraction` | 0.55 | Expansion constraint: grow only into the top 55% of Stage 2 eligible cells. |
+| `candidate_growth_steps` | 1 | Four-neighbour steps; one cell edge (~1 km) on the supplied grid. Zero restores seed-only grouping. |
+| `min_candidate_mwp` | 200 MWp | Larger-site screening choice; 360 ha nominally, rounded up to four 100 ha cells. Not a regulatory definition of utility-scale solar. |
+| `candidate_display_top` | 15 | Statewide map display count; does not filter the candidate table or alter rankings. |
 | `rank_suitability_weight`, `rank_energy_weight` | 0.50, 0.50 | Project ranking preferences. |
 | `n_reference_points`, `block_size_cells`, `n_splits`, `seed` | 300, 40, 5, 42 | Sample and spatial cross-validation configuration. Supplied CSV has 300 rows, attributed to PVGIS simulations (D13); request logs absent. |
 | `enable_ml_suitability_refinement`, `ml_suitability_blend` | False, 0.25 | Experimental branch; without independent labels it learns from AHP scores. |
