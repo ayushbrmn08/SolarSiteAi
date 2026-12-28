@@ -26,13 +26,14 @@ import numpy as np
 from sklearn.base import clone
 
 from config import Config
-from solarsiteai.analysis import accounting, districts, sensitivity
+from solarsiteai.analysis import accounting, districts, district_eligibility, district_context, sensitivity
 from solarsiteai.core import candidates as C
 from solarsiteai.core import cloud, data
 from solarsiteai.core import energy as E
 from solarsiteai.core import suitability as S
 from solarsiteai.ml import ml_branch
 from solarsiteai.visualization import plotting
+from solarsiteai.visualization import district_eligibility as eligibility_maps
 
 
 def load_inputs(cfg):
@@ -239,6 +240,18 @@ def main(tables=False, ml_suitability=False, ml_ranking=False, radiation_mode=No
             geojson, cfg, layers["inside"] >= 0.5)
         table = districts.candidate_districts(cand, table, ids, names)
         district_best = districts.best_by_district(table)
+        # Stage 2 district eligibility is a separate inventory, not a new
+        # candidate filter or a reranking. Include the boundary remainder.
+        report_grid, eligibility_summary = district_eligibility.district_eligibility_inventory(
+            ids, names, ctx.inside, eligible, cand, energy_cell, cfg)
+        eligibility_summary = district_context.road_summary(
+            eligibility_summary, report_grid, eligible, layers["dist_road"])
+        places, roads = district_context.load_context(cfg)
+        eligibility_maps.save_district_eligibility_maps(
+            out_map("district_eligibility"), ctx, report_grid, eligibility_summary, cand, places, roads)
+        print(f"\n[District eligibility] {len(eligibility_summary[eligibility_summary.category == 'district'])} "
+              f"districts mapped; Stage 2 total {eligibility_summary.eligible_km2.sum():,.1f} km2 "
+              "(including any boundary-overlay remainder).")
 
     if len(table) > 0:
         top = cfg.candidate_display_top
@@ -262,6 +275,11 @@ def main(tables=False, ml_suitability=False, ml_ranking=False, radiation_mode=No
         selection.to_csv(out_tbl("candidate_selection.csv"), index=False)
         if district_best is not None:
             district_best.to_csv(out_tbl("district_best_candidates.csv"), index=False)
+            eligibility_summary.to_csv(out_tbl("district_eligibility_summary.csv"), index=False)
+            cells = district_eligibility.eligible_cell_inventory(
+                report_grid, ids, names, eligible, cand, energy_cell, score, cfg)
+            district_context.enrich_cells(cells, layers["dist_road"], places, cfg).to_csv(
+                out_tbl("district_eligible_cells.csv"), index=False)
         if comparison is not None:
             comparison.to_csv(out_tbl("energy_model_comparison.csv"))
         plotting.save_exclusion_chart(out_rep("exclusion_chart.png"), breakdown, waterfall)
