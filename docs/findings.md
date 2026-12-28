@@ -2,7 +2,7 @@
 
 [Back to README](../README.md) · [Input and run verification](input_validation.md)
 
-The 44 images below are documentation copies of the generated maps and diagnostic charts from the bundled all-sky and explicit clear-sky scenarios. All-sky radiation already includes cloud effects; only explicit clear-sky mode applies the ERA5 transmission factor. Figures are theoretical screening outputs using the supplied datasets and assumptions, not measured electricity production or confirmed developable land. The runtime `outputs/` directory remains Git-ignored.
+The figures linked below are documentation copies of the generated maps and diagnostic charts from the bundled all-sky and explicit clear-sky scenarios. All-sky radiation already includes cloud effects; only explicit clear-sky mode applies the ERA5 transmission factor. Figures are theoretical screening outputs using the supplied datasets and assumptions, not measured electricity production or confirmed developable land. The runtime `outputs/` directory remains Git-ignored.
 
 ## Energy and eligibility
 
@@ -32,6 +32,14 @@ The 44 images below are documentation copies of the generated maps and diagnosti
 | ERA5 cloud transmission factor | — | [View](images/clear_sky/cloud_transmission_map.png) |
 | ERA5 radiation lost to clouds | — | [View](images/clear_sky/cloud_radiation_loss_map.png) |
 
+## District eligibility atlas
+
+[District-wise eligible land](district_eligibility.md) includes an overview plus a separate zoomed map for each of the 24 represented districts, with eligible and retained candidate cells distinguished in both radiation modes. The individual maps also show main-road raster cells and actual GeoNames populated places with selected labels; see the linked district tables for accessibility statistics.
+
+| Figure | Default all-sky | Explicit clear-sky |
+|---|---|---|
+| District eligibility atlas | [View](images/district_eligibility/district_eligibility_atlas.png) | [View](images/clear_sky/district_eligibility/district_eligibility_atlas.png) |
+
 ## Index findings
 
 | Figure | Default all-sky | Explicit clear-sky |
@@ -50,7 +58,7 @@ The 44 images below are documentation copies of the generated maps and diagnosti
 ## Interpretation
 
 - The district shortlist map uses consecutive shortlist numbers. The table preserves the original statewide combined rank of each site.
-- Cloud-frequency diagnostics do not alter all-sky energy estimates. Cloud transmission and radiation loss are defined only for explicit clear-sky reconstruction.
+- Cloud-frequency diagnostics do not alter all-sky energy estimates. Cloud transmission and radiation loss are defined only for explicit clear-sky reconstruction. The transmission map uses a local colour scale (0.779–0.840 for the supplied run); factor values are unchanged.
 - The index module uses independent eligibility rules and the top 10% of eligible cells per use case, not the main pipeline’s candidate selections. The rooftop-related index is a 1 km built-up-cell screening proxy, not a building-level rooftop assessment.
 - Calibration charts compare the energy model with the supplied simulation reference attributed to PVGIS, not observed meter readings.
 

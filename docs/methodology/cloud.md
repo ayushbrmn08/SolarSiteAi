@@ -36,3 +36,7 @@ Both default and explicit modes were exercised with real inputs and generated se
 ## Attribution
 
 See [data sources and references](../references/sources.md) for the EarthEnv study, source metadata, community catalog, and licensing. EarthEnv data is CC BY-NC 4.0, separate from the project code's MIT license.
+
+### Transmission-map visualisation
+
+The transmission-factor map uses the finite study-area factor range, rounded outward to the nearest 0.001, for its colour scale (a constant or unavailable field falls back to 0–1). In the bundled case study the actual factors range from approximately 0.7800 to 0.8394, so the displayed range is 0.779–0.840. This local stretch improves spatial contrast while retaining the original dimensionless factor values. It is not a normalization of the scientific data and does not modify any radiation, energy, suitability or ranking calculations. ERA5's native 0.25-degree resolution and ten-year average limit the physical spatial detail; the finer analysis grid is a resampling.
