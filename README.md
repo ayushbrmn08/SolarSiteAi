@@ -182,6 +182,8 @@ Numerical model parameters and their evidence status are documented in [`ASSUMPT
 | `ghi_era5_all_sky.tif` | Paired all-sky GHI; cross-check only | D2, verified ERA5 conversion |
 | `pv_reference.csv` | Simulation reference yields, not metered output | D13, attributed to PVGIS; requests unverified |
 | `districts.geojson` | Supplied district overlay (2021 boundary year) | D14, geoBoundaries gbOpen India ADM2; source identified by feature IDs, exact download version unverified |
+| `places_context.geojson` | Optional populated-place labels and nearest-place distances, not a model criterion | D15, GeoNames via geonamescache 3.0.2, cities1000 subset around raster |
+| `roads_context.geojson` | Optional named road vectors (map annotations only; not bundled) | D12, OpenStreetMap via optional export script |
 
 
 ### Thresholds and Energy Parameters
@@ -229,6 +231,8 @@ The complete local distribution ZIP includes the prepared Jharkhand inputs in `r
 1. **Satellite & GIS Rasters:** Run `data_prep/earth_engine/gee_export_region.js` in the Google Earth Engine Code Editor and place the exported GeoTIFFs in `real_data/`.
 2. **Infrastructure Distances:** Run `python data_prep/osm/make_distance_layers.py` to generate `dist_road.tif` and `dist_grid.tif` from OpenStreetMap.
 3. **Optional Inputs:** Run `python data_prep/pvgis/fetch_pvgis_reference.py` for `pv_reference.csv` (PVGIS energy calibration), place `districts.geojson` in `real_data/` for district summaries, and use `data_prep/earth_engine/export_cloud_frequency.js` to obtain the diagnostic cloud layer. For explicit clear-sky correction, download paired ERA5 monthly averaged radiation from the CDS and convert the NetCDF with `data_prep/era5/convert_cds_radiation.py` (see [cloud methodology](docs/methodology/cloud.md)). The Earth Engine hourly export is an alternative, but large tasks can fail; the bundled inputs were generated from CDS monthly data.
+
+4. **Optional district map context:** The distribution includes `places_context.geojson`. To recreate it: `pip install geonamescache==3.0.2`, then `python data_prep/geonames/make_place_layer.py`. To add road classes/names or route references on maps, optionally run `python data_prep/osm/export_road_context.py` (Overpass network access required). Neither changes existing model inputs.
 
 *Portability:* To apply the pipeline to another region, update `COUNTRY`, `REGION`, and `CRS` in `data_prep/earth_engine/gee_export_region.js`, re-run data preparation, and review regional thresholds in `config.py`.
 
@@ -293,6 +297,19 @@ The bundled Jharkhand dataset was evaluated using the sequential workflow on a 1
 The broader candidate-selection scenario retains 98 km² (of 402 km² eligible) in Dhanbad, 125 km² (of 840 km² eligible) in Giridih, and 108 km² (of 411 km² eligible) in Bokaro. Their highest-ranked primary-district sites are statewide ranks 13, 4, and 5 respectively. District area totals reflect the district’s actual cell overlap; each site is assigned to a single primary district for the separate shortlist.
 
 All generated maps and diagnostic figures, including both radiation modes and all three index presets, are available in the [findings gallery](docs/findings.md).
+
+### District-wise eligible land (additional finding)
+
+The [district eligibility atlas](docs/district_eligibility.md) maps the Stage 2 eligible cells in each of the 24 represented districts, not just the final Stage 3 solar farm candidates. Every district has eligible land in the supplied run, including seven districts with no retained candidate footprint. For example, Dumka has 497 km² eligible and Dhanbad has 402 km² eligible, of which 98 km² is retained in the default scenario.
+
+<p align="center">
+  <img src="docs/images/district_eligibility/individual/16-dhanbad.png" width="65%" alt="Dhanbad eligibility map: green unretained eligible cells and orange retained candidate footprints">
+</p>
+
+*Dhanbad: the green and orange cells together represent all eligible land. View [all 24 district maps and the atlas](docs/district_eligibility.md). The boundary-overlay remainder is reconciled separately (39 km² eligible, including 1 km² retained in the default scenario), preserving the statewide totals. The analysis and ranks are unchanged.*
+
+With district geometry supplied, maps are generated automatically in `outputs/maps/district_eligibility/`. Use `--tables` to export `district_eligibility_summary.csv` and `district_eligible_cells.csv` with cell-centre coordinates. Individual district maps now also display main-road raster cells and GeoNames populated places, including nearby places outside the district for orientation. The summary includes median and mean road-grid distance and the share of eligible cells within 5 km; the cell inventory includes road-grid distance and the nearest supplied populated place (straight-line distance). Named road/route references are shown only with an optional actual vector layer. These annotations are reporting-only; the original road distance layer remains the scoring input. Results for explicit clear-sky mode are saved separately as usual.
+
 
 These are computed scenario results over the supplied study mask and comparisons with the supplied simulation-reference CSV, not measured generation, confirmed deployable capacity or independently validated source-specific estimates. See [input and run verification](docs/input_validation.md) for scope, limitations and reproduction details.
 
@@ -457,7 +474,7 @@ SolarSiteAI/
 │       ├── visualization/           # Map and diagnostic chart generation (plotting.py)
 │       └── indices/                 # Standalone multi-index logic & presets
 │
-├── data_prep/                       # Organized data-prep tools (earth_engine, osm, pvgis, income, ahp)
+├── data_prep/                       # Organized data-prep tools (Earth Engine, OSM, GeoNames, PVGIS, income, AHP)
 ├── tests/                           # Automated verification suites (workflow, cloud, energy, suitability, candidates, indices)
 ├── docs/                            # Methodology, findings gallery (images/), and references
 ├── real_data/                       # Local input data (Git-ignored)
