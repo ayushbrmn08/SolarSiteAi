@@ -91,7 +91,21 @@ def run_cloud_tests():
     arrays = I.parameter_arrays(layers,explicit,{"2":1})
     assert np.allclose(arrays["ghi"],rad.effective,equal_nan=True)
     assert np.allclose(arrays["yield"]*E.installed_capacity_kwp(explicit),expected,equal_nan=True)
-    print("All cloud-mode safeguards, energy, suitability, diagnostics and index regression tests passed.")
+    # Visual scaling must use valid study-area values, without mutating the factor.
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from solarsiteai.visualization import plotting
+    factor = np.array([[.779978, .839351], [.40, np.nan]])
+    original = factor.copy()
+    ctx = SimpleNamespace(inside=np.array([[True, True], [False, True]]))
+    with patch.object(plotting, "_continuous_map") as draw:
+        plotting.save_cloud_transmission_map("unused.png", ctx, factor)
+        assert draw.call_args.args[-2:] == (.779, .84)
+        np.testing.assert_array_equal(draw.call_args.args[2], original)
+        plotting.save_cloud_transmission_map("unused.png", ctx, np.full((2, 2), .8))
+        assert draw.call_args.args[-2:] == (0., 1.)
+    np.testing.assert_array_equal(factor, original)
+    print("All cloud-mode safeguards, energy, suitability, diagnostics, visual scaling and index regression tests passed.")
 
 
 if __name__ == "__main__":

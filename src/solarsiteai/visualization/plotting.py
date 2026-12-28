@@ -149,8 +149,15 @@ def save_effective_radiation_map(path, ctx, H):
 
 
 def save_cloud_transmission_map(path, ctx, factor):
-    _continuous_map(path, ctx, factor, "viridis", "Cloud transmission factor (0–1)",
-                    "Cloud transmission factor (explicit clear-sky correction)", 0, 1)
+    """Stretch colours to the study-area range, without changing physical factor values."""
+    vals = factor[ctx.inside & np.isfinite(factor)]
+    vmin, vmax = 0.0, 1.0
+    if vals.size and vals.max() > vals.min():
+        # Round outward to 0.001 so the colour scale includes all data.
+        vmin = max(0.0, float(np.floor(vals.min() * 1000) / 1000))
+        vmax = min(1.0, float(np.ceil(vals.max() * 1000) / 1000))
+    _continuous_map(path, ctx, factor, "viridis", "Cloud transmission factor (local colour scale)",
+                    "Cloud transmission factor (explicit clear-sky correction)", vmin, vmax)
 
 
 def save_cloud_loss_map(path, ctx, loss):
